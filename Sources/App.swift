@@ -18,7 +18,12 @@ struct Root:View {
         .sheet(isPresented:$p.expanded){Now().presentationDragIndicator(.visible)}
         .sheet(item:Binding(get:{p.expanded ? nil : p.adding},set:{p.adding=$0})){s in Add(song:s)}
         .modifier(Notice())
-        .task{do{try await p.connect()}catch{p.message=error.localizedDescription}}
+        .task{
+            do{try await p.connect()}
+            catch let error as URLError where [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.timedOut].contains(error.code) {
+                if p.downloads.isEmpty && p.lib.files.isEmpty {p.message=error.localizedDescription}
+            }catch{p.message=error.localizedDescription}
+        }
     }
 }
 struct Notice:ViewModifier {
@@ -77,6 +82,7 @@ struct Rows:View {
             HStack {
                 Button{p.start(items,i)}label:{TrackLine(song:s)}.buttonStyle(.plain)
                 if p.current?.id==s.id {Image(systemName:"waveform").foregroundStyle(.pink)}
+                DownloadButton(song:s)
                 Menu{Actions(s:s)}label:{Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title2).frame(width:34,height:44)}.buttonStyle(.borderless)
             }.contextMenu{Actions(s:s)}
         }

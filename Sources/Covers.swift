@@ -21,7 +21,8 @@ actor Covers {
         if let job=running[url]{return await job.value}
         let job=Task.detached { [session] () -> UIImage? in
             var data:Data?
-            if url.isFileURL {
+            if url.isFileURL && url.lastPathComponent=="cover.jpg" {data=try? Data(contentsOf:url)}
+            else if url.isFileURL {
                 let asset=AVURLAsset(url:url)
                 if let meta=try? await asset.load(.commonMetadata),
                    let item=AVMetadataItem.metadataItems(from:meta,filteredByIdentifier:.commonIdentifierArtwork).first {
@@ -54,7 +55,14 @@ actor Covers {
     }
 }
 extension Song {
-    var cover:URL? {file.map{URL.documentsDirectory.appending(path:$0)} ?? art}
+    var cover:URL? {
+        if let file {return URL.documentsDirectory.appending(path:file)}
+        if OfflineStore.valid(id) {
+            let url=OfflineStore.shared.cover(id)
+            if FileManager.default.fileExists(atPath:url.path){return url}
+        }
+        return art
+    }
 }
 struct CoverPhoto:View {
     let url:URL?

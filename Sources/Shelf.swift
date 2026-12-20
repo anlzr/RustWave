@@ -11,6 +11,7 @@ struct Shelf:View {
             Section {
                 NavigationLink{CollectionView(title:"Избранное",items:p.lib.favorites)}label:{Label("Избранное",systemImage:"bookmark.fill")}
                 NavigationLink{CollectionView(title:"История",items:p.lib.recent)}label:{Label("История",systemImage:"clock.arrow.circlepath")}
+                NavigationLink{DownloadLibrary()}label:{Label("Загрузки",systemImage:"arrow.down.circle.fill")}
                 NavigationLink{CollectionView(title:"На iPhone",items:p.lib.files)}label:{Label("На iPhone",systemImage:"iphone")}
                 Button("Импорт из «Файлов»",systemImage:"square.and.arrow.down"){importing=true}
             }
@@ -149,4 +150,3 @@ struct LikesLibrary:View {
         .task{if p.lib.cloudLikes.isEmpty {await refresh()}}
     }
 }
-

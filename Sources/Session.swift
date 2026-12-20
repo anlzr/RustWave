@@ -14,8 +14,22 @@ extension Cloud {
         request.setValue("OAuth "+token,forHTTPHeaderField:"Authorization")
         let (data,response)=try await session.data(for:request,delegate:NoRedirect())
         let code=(response as? HTTPURLResponse)?.statusCode ?? 0
+        if path.hasSuffix("/download"),let http=response as? HTTPURLResponse {
+            if [301,302,303,307,308].contains(code),let location=http.value(forHTTPHeaderField:"Location") {
+                return try JSONSerialization.data(withJSONObject:["redirectUri":location])
+            }
+            if [403,404].contains(code){throw Problem("SoundCloud не разрешил загрузку оригинала. Проверьте доступность скачивания на странице трека.")}
+        }
         guard (200...299).contains(code) else {throw Problem(code==401 ? "SoundCloud отклонил токен. Подключите аккаунт заново." : "Ошибка SoundCloud (\(code)).")}
         return data
+    }
+    func original(_ id:String,token:String) async throws->Original {
+        guard OfflineStore.valid(id) else {throw Problem("Неверный номер трека.")}
+        let info=try await account(token,"tracks/"+id,"GET")
+        guard let meta=try JSONSerialization.jsonObject(with:info) as? JSON else {throw Problem("Не удалось проверить доступность загрузки.")}
+        try Original.permitted(meta)
+        let data=try await account(token,"tracks/"+id+"/download","GET")
+        return try Original.resolve(data,metadata:meta)
     }
     func me(_ token:String) async throws -> (String,String) {
         let data=try await account(token,"me","GET")
@@ -27,5 +41,3 @@ extension Cloud {
         _=try await account(token,repost ? "me/track_reposts/"+id : "users/\(user)/track_likes/"+id,remove ? "DELETE":"PUT")
     }
 }
-
-

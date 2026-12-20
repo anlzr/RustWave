@@ -13,6 +13,8 @@ struct Library: Codable {
 @MainActor final class Player: ObservableObject {
     static let home = URL.documentsDirectory
     private static let writer=DispatchQueue(label:"app.anlzr.rustwave.library",qos:.utility)
+    @Published var downloads=[OfflineTrack]()
+    @Published var transfers=[String:Task<Void,Never>]()
     @Published var pendingLikes=[String:Bool]()
     var likesRevision=0,accountEpoch=UUID()
     private var seekID:UUID?
@@ -33,7 +35,7 @@ struct Library: Codable {
     func selectQuality(_ choice:Quality){
         guard choice != quality else{return}
         quality=choice;UserDefaults.standard.set(choice.rawValue,forKey:"quality")
-        if let s=current,s.file==nil {load(from:elapsed,autoplay:playing || loading)}
+        if let s=current,s.file==nil,stored(s)==nil {load(from:elapsed,autoplay:playing || loading)}
     }
     private var original=[Song]()
     private let audio = AVPlayer()
@@ -45,6 +47,7 @@ struct Library: Codable {
     static let hz:[Float] = [32,64,125,250,500,1000,2000,4000,8000,16000]
     init() {
         lib = (try? JSONDecoder().decode(Library.self,from:Data(contentsOf:Self.home.appending(path:"library.json")))) ?? Library()
+        restoreDownloads()
         engine.attach(node); engine.attach(eq)
         applyEQ()
         let center = MPRemoteCommandCenter.shared()
@@ -143,7 +146,11 @@ struct Library: Codable {
                     engine.connect(eq,to:engine.mainMixerNode,format:f.processingFormat)
                     try engine.start();schedule(0)
                 } else {
-                    let stream=try await Cloud.shared.stream(s.id,quality:quality)
+                    let stream:Stream
+                    if let offline=stored(s),FileManager.default.fileExists(atPath:OfflineStore.shared.audio(offline).path) {
+                        stream=Stream(url:OfflineStore.shared.audio(offline),label:"Офлайн")
+                        duration=offline.song.seconds
+                    } else {stream=try await Cloud.shared.stream(s.id,quality:quality)}
                     try Task.checkCancellation()
                     streamLabel=stream.label
                     audio.replaceCurrentItem(with:AVPlayerItem(url:stream.url))
@@ -262,4 +269,3 @@ struct Library: Codable {
         }
     }
 }
-

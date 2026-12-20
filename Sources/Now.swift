@@ -83,10 +83,12 @@ struct Now:View {
                         HStack{
                             VStack(alignment:.leading,spacing:4){Text(s.title).font(.title2.bold());Text(s.artist).font(.title3).opacity(0.7)}.lineLimit(1).contentTransition(.opacity).animation(.smooth(duration:0.25),value:s.id)
                             Spacer()
+                            DownloadButton(song:s)
                             Button{p.like(s)}label:{Image(systemName:p.liked(s) ? "star.fill":"star").font(.title3.bold()).foregroundStyle(p.liked(s) ? Color.yellow : Color.white).frame(width:44,height:44).background(.white.opacity(0.15),in:Circle()).symbolEffect(.bounce,value:p.liked(s))}.accessibilityLabel(p.likeTitle(s))
                         }
                         VStack(spacing:2){
-                            if s.file==nil {
+                            if p.streamLabel=="Офлайн" {Label("Офлайн",systemImage:"checkmark.circle.fill").font(.caption.bold())}
+                            else if s.file==nil {
                                 Menu{QualityOptions()}label:{
                                     Label(p.streamLabel.isEmpty ? p.quality.rawValue:p.streamLabel,systemImage:"waveform")
                                         .font(.caption.bold()).padding(.horizontal,12).padding(.vertical,6).background(.white.opacity(0.16),in:Capsule())
@@ -174,4 +176,3 @@ struct QualityOptions:View {
         }
     }
 }
-
