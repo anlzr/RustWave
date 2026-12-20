@@ -60,12 +60,14 @@ struct SegmentCache {
                 let request=URLRequest(url:url,cachePolicy:attempt==0 ? .returnCacheDataElseLoad:.reloadIgnoringLocalCacheData,timeoutInterval:18)
                 let (data,response)=try await session.data(for:request)
                 let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+                if status != 200 {Diagnostics.shared.record(.segment,number:part,status:status)}
                 guard status==200,let final=response.url,SegmentPlan.allowed(final) else {throw Problem("HTTP \(status)")}
                 if part>=0 {try SegmentPlan.validate(data,header:part==0)}
                 return data
             }catch {
                 try Task.checkCancellation()
                 if attempt==2 || error is Problem {
+                    Diagnostics.shared.record(part<0 ? .playlist : part==0 ? .header:.segment,error,number:part)
                     let name=part<0 ? "Плейлист" : part==0 ? "Заголовок AAC":"Фрагмент \(part)"
                     throw Problem(name+". "+error.localizedDescription)
                 }

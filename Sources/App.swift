@@ -183,7 +183,7 @@ struct Catalog:View {
             if hits {results=try await Cloud.shared.hits(path,query)}
             else {songs=try await Cloud.shared.list(path,query:query)}
             footer="Ничего не найдено"
-        }catch{footer=error.localizedDescription}
+        }catch{Diagnostics.shared.record(.playlist,error);footer=error.localizedDescription}
     }
     var body:some View {
         List {
@@ -192,7 +192,16 @@ struct Catalog:View {
             }
             if songs.isEmpty && results.isEmpty {Text(footer).foregroundStyle(.secondary)}
             ForEach(results){hit in
-                NavigationLink{Catalog(title:hit.title,path:hit.path)}label:{HStack{Art(url:hit.art,size:50);Text(hit.title)}}
+                HStack {
+                    NavigationLink{Catalog(title:hit.title,path:hit.path)}label:{HStack{Art(url:hit.art,size:50);Text(hit.title)}}
+                    if hit.path.hasPrefix("playlists/") {
+                        BatchButton(title:"Скачать подборку",remotePath:hit.path,compact:true,collectionName:hit.title)
+                    }
+                }
+            }
+            if path.hasPrefix("playlists/") && !songs.isEmpty {
+                BatchButton(tracks:songs,title:"Скачать подборку")
+                BatchPanel()
             }
             if !songs.isEmpty {PlayButtons(items:songs);Rows(items:songs)}
         }.listStyle(.plain).navigationTitle(title).task{await refresh()}.refreshable{await refresh()}

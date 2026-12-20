@@ -60,6 +60,7 @@ actor Cloud {
         let (body,response) = try await session.data(for:request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
+            Diagnostics.shared.record(.cloud,status:code)
             if code == 401 { client = "" }
             throw Problem(code == 429 ? "SoundCloud ограничил частоту запросов. Попробуйте позже." : "SoundCloud ответил с кодом \(code).")
         }

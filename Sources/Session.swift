@@ -14,6 +14,7 @@ extension Cloud {
         request.setValue("OAuth "+token,forHTTPHeaderField:"Authorization")
         let (data,response)=try await session.data(for:request,delegate:NoRedirect())
         let code=(response as? HTTPURLResponse)?.statusCode ?? 0
+        if code>=400 {Diagnostics.shared.record(.account,status:code)}
         if path.hasSuffix("/download"),let http=response as? HTTPURLResponse {
             if [301,302,303,307,308].contains(code),let location=http.value(forHTTPHeaderField:"Location") {
                 return try JSONSerialization.data(withJSONObject:["redirectUri":location])

@@ -16,6 +16,8 @@ struct Library: Codable {
     @Published var downloads=[OfflineTrack]()
     @Published var downloadNote:String?
     @Published var progressByID=[String:Double]()
+    @Published var batch=BatchState()
+    var batchWorker:Task<Void,Never>?
     @Published var transfers=[String:Task<Void,Never>]()
     @Published var pendingLikes=[String:Bool]()
     var likesRevision=0,accountEpoch=UUID()
@@ -51,6 +53,7 @@ struct Library: Codable {
     static let hz:[Float] = [32,64,125,250,500,1000,2000,4000,8000,16000]
     init() {
         lib = (try? JSONDecoder().decode(Library.self,from:Data(contentsOf:Self.home.appending(path:"library.json")))) ?? Library()
+        Diagnostics.shared.record(.launch)
         restoreDownloads()
         engine.attach(node); engine.attach(eq)
         applyEQ()
@@ -105,7 +108,7 @@ struct Library: Codable {
         if file != nil {
             if let time=node.lastRenderTime,let pos=node.playerTime(forNodeTime:time) { elapsed=offset+Double(pos.sampleTime)/pos.sampleRate }
         } else {
-            if audio.currentItem?.status == .failed {pause(); message="Сбой воспроизведения. Проверьте сеть или выберите другой трек.";return}
+            if audio.currentItem?.status == .failed {Diagnostics.shared.record(.playerItem,audio.currentItem?.error);pause(); message="Сбой воспроизведения. Проверьте сеть или выберите другой трек.";return}
             let t=audio.currentTime().seconds
             if seekID==nil && t.isFinite {elapsed=max(0,t)}
             if let d=audio.currentItem?.duration.seconds,d.isFinite && d>0 && d != duration {duration=d}
@@ -133,6 +136,7 @@ struct Library: Codable {
         queue.insert(s,at:first ? index+1:queue.count);original.append(s)
     }
     func load(from position:Double=0,autoplay:Bool=true){
+        Diagnostics.shared.record(.playback)
         seekID=nil;task?.cancel();generation=UUID();node.stop();engine.stop();file=nil
         onlineAsset=nil;onlineHLS=false
         audio.replaceCurrentItem(with:nil);playing=false;loading=false;elapsed=0;lastTime=0;counted=false;listened=0;ended=false
@@ -172,7 +176,7 @@ struct Library: Codable {
                 }
                 loading=false;if autoplay {resume()}else{info()}
                 if wave && queue.count-index < 5 {extend()}
-            } catch {if !Task.isCancelled {message=error.localizedDescription;ended=true}}
+            } catch {if !Task.isCancelled {Diagnostics.shared.record(.playback,error);message=error.localizedDescription;ended=true}}
         }
     }
     private func schedule(_ time:Double){
@@ -222,7 +226,7 @@ struct Library: Codable {
             try AVAudioSession.sharedInstance().setActive(true)
             if file != nil {if !engine.isRunning {try engine.start()};node.play()} else {audio.play()}
             playing=true;info()
-        }catch{message=error.localizedDescription}
+        }catch{Diagnostics.shared.record(.playback,error);message=error.localizedDescription}
     }
     func pause(){if playing {elapsed=playhead()};if loading {task?.cancel();loading=false;ended=true};audio.pause();node.pause();playing=false;info()}
     func toggle(){if playing || loading {pause()} else {resume()}}
@@ -275,7 +279,7 @@ struct Library: Codable {
                 let id=UUID().uuidString,path=id+"."+url.pathExtension
                 try FileManager.default.copyItem(at:url,to:Self.home.appending(path:path))
                 lib.files.append(Song(id:id,title:url.deletingPathExtension().lastPathComponent,artist:"На iPhone",file:path,seconds:Double(f.length)/f.processingFormat.sampleRate))
-            }catch{message=error.localizedDescription}
+            }catch{Diagnostics.shared.record(.playback,error);message=error.localizedDescription}
         }
     }
 }

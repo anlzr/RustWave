@@ -64,7 +64,7 @@ actor DownloadService {
 extension Player {
     func restoreDownloads() {
         do {downloads=try OfflineStore.shared.read()}
-        catch {message="Не удалось открыть список загрузок."}
+        catch {Diagnostics.shared.record(.storage,error);message="Не удалось открыть список загрузок."}
         Task {
             for item in downloads where item.song.art != nil {
                 if await DownloadService.shared.repair(item) {
@@ -75,12 +75,13 @@ extension Player {
         }
     }
     func stored(_ song:Song)->OfflineTrack? {downloads.first{$0.id==song.id}}
-    func download(_ song:Song) {
+    func download(_ song:Song,grouped:Bool=false) {
         guard song.file==nil,stored(song)==nil,transfers[song.id]==nil else{return}
         let selection=quality
-        downloadNote=nil
+        Diagnostics.shared.record(.download,number:selection == .automatic ? 0 : selection == .economy ? 1:2)
+        if !grouped {downloadNote=nil}
         transfers[song.id]=Task {
-            defer {transfers[song.id]=nil;progressByID[song.id]=nil}
+            defer {if Task.isCancelled {Diagnostics.shared.record(.cancelled)};transfers[song.id]=nil;progressByID[song.id]=nil}
             do {
                 let item:OfflineTrack
                 do {
@@ -101,19 +102,26 @@ extension Player {
                     }
                 }catch{
                     try Task.checkCancellation()
+                    Diagnostics.shared.record(.stream,error)
                     let reason=Self.report(error)
                     guard !lib.profile.isEmpty,let token=Vault.read(),
                           let original=try? await Cloud.shared.original(song.id,token:token) else {
                         throw Problem("Не удалось сохранить поток. "+reason)
                     }
+                    Diagnostics.shared.record(.original)
                     item=try await DownloadService.shared.save(song,original:original)
                 }
+                Diagnostics.shared.record(.saved)
                 downloads.insert(item,at:0)
                 if current?.id==song.id {updateCover(song)}
                 if song.art != nil && !FileManager.default.fileExists(atPath:OfflineStore.shared.cover(song.id).path) {
-                    downloadNote="Трек сохранён. Обложку не удалось загрузить. При следующем запуске RustWave повторит попытку."
+                    Diagnostics.shared.record(.cover)
+                    if !grouped {downloadNote="Трек сохранён. Обложку не удалось загрузить. При следующем запуске RustWave повторит попытку."}
                 }
-            }catch{if !Task.isCancelled {downloadNote=Self.report(error)}}
+            }catch{if !Task.isCancelled {
+                Diagnostics.shared.record(.failed,error,number:Int((progressByID[song.id] ?? 0)*100))
+                if !grouped {downloadNote=Self.report(error)}
+            }}
         }
     }
     static func report(_ error:Error)->String {
@@ -131,6 +139,7 @@ extension Player {
             return try await DownloadService.shared.saveStream(song,url:source.url,progress:update)
         }catch {
             try Task.checkCancellation()
+            Diagnostics.shared.record(.aac,error)
             detail=Self.report(error)
         }
         // A live player's signed URL may expire. Resolve a fresh fixed-quality rendition.
@@ -139,12 +148,13 @@ extension Player {
             if fresh.hls && fresh.url != source.url {
                 return try await DownloadService.shared.saveStream(song,url:fresh.url,progress:update)
             }
-        }catch {try Task.checkCancellation();detail=Self.report(error)}
+        }catch {try Task.checkCancellation();Diagnostics.shared.record(.retry,error);detail=Self.report(error)}
         progressByID[song.id]=nil
         do {
             let location=try await PlaybackCache.shared.fetch(source,title:song.title)
             return try await DownloadService.shared.savePackage(song,location:location)
         }catch{
+            Diagnostics.shared.record(.hls,error)
             throw Problem("AAC — "+detail+"\nHLS — "+Self.report(error))
         }
     }
@@ -161,7 +171,7 @@ extension Player {
                 if playing {load(from:playhead(),autoplay:true)}
                 else {streamLabel="";load(from:elapsed,autoplay:false)}
             }
-        }catch{downloadNote=Self.report(error)}
+        }catch{Diagnostics.shared.record(.storage,error);downloadNote=Self.report(error)}
     }
 }
 
@@ -201,7 +211,8 @@ struct DownloadLibrary:View {
     var body:some View {
         let songs=p.downloads.map(\.song)
         List {
-            if !p.transfers.isEmpty {Text("Загружается треков: \(p.transfers.count)").foregroundStyle(.secondary)}
+            BatchPanel()
+            if !p.transfers.isEmpty && !p.batch.running {Text("Загружается треков: \(p.transfers.count)").foregroundStyle(.secondary)}
             if songs.isEmpty {
                 ContentUnavailableView("Загрузок пока нет",systemImage:"arrow.down.circle",description:Text("Нажмите стрелку рядом с треком. Дождитесь зелёной галочки. Музыка и обложка останутся внутри RustWave."))
             } else {
@@ -220,7 +231,10 @@ struct DownloadNote:View {
         if let note=p.downloadNote {
             HStack(alignment:.top,spacing:10){
                 Image(systemName:"arrow.down.circle")
-                Text(note).font(.footnote.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading)
+                VStack(alignment:.leading,spacing:9){
+                    Text(note).font(.footnote.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading)
+                    ShareLog().font(.footnote.bold()).tint(.white)
+                }
                 Button{p.downloadNote=nil}label:{Image(systemName:"xmark.circle.fill").font(.title2)}
                     .accessibilityLabel("Закрыть сообщение")
             }.padding(14).foregroundStyle(.white).background(.black.opacity(0.88),in:RoundedRectangle(cornerRadius:18))

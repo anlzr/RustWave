@@ -9,6 +9,10 @@ struct Shelf:View {
         List {
             NavigationLink{Account()}label:{Label(p.lib.name.isEmpty ? "Подключить SoundCloud":p.lib.name,systemImage:"person.circle")}
             Section {
+                BatchButton()
+                BatchPanel()
+            } footer:{Text("Только лайки SoundCloud. Плейлисты и подборки скачиваются отдельно.")}
+            Section {
                 NavigationLink{CollectionView(title:"Избранное",items:p.lib.favorites)}label:{Label("Избранное",systemImage:"bookmark.fill")}
                 NavigationLink{CollectionView(title:"История",items:p.lib.recent)}label:{Label("История",systemImage:"clock.arrow.circlepath")}
                 NavigationLink{DownloadLibrary()}label:{Label("Загрузки",systemImage:"arrow.down.circle.fill")}
@@ -26,7 +30,10 @@ struct Shelf:View {
             Section("Плейлисты на устройстве"){
                 Button("Создать плейлист",systemImage:"plus"){create=true}
                 ForEach(p.lib.lists.keys.sorted(),id:\.self){name in
-                    NavigationLink(name){CollectionView(title:name,items:[],playlist:true)}
+                    HStack {
+                        NavigationLink(name){CollectionView(title:name,items:[],playlist:true)}
+                        BatchButton(tracks:p.lib.lists[name] ?? [],title:"Скачать плейлист",compact:true,collectionName:name)
+                    }
                 }.onDelete{offsets in let names=p.lib.lists.keys.sorted();for i in offsets {p.lib.lists.removeValue(forKey:names[i])}}
             }
             Section {
@@ -36,6 +43,7 @@ struct Shelf:View {
             }
             NavigationLink{Equalizer()}label:{Label("Эквалайзер",systemImage:"slider.horizontal.3")}
             if !p.lib.hidden.isEmpty {Button("Вернуть скрытые треки в волну"){p.lib.hidden=[]}}
+            NavigationLink{LogView()}label:{Label("Лог ошибок",systemImage:"doc.text.magnifyingglass")}
             Link("RustSound · GPL v3",destination:URL(string:"https://github.com/xqeiks1337/rustsound")!)
         }.navigationTitle("Медиатека")
         .fileImporter(isPresented:$importing,allowedContentTypes:[.audio],allowsMultipleSelection:true){result in
@@ -53,6 +61,8 @@ struct CollectionView:View {
             if tracks.isEmpty {Text("Здесь пока нет музыки").foregroundStyle(.secondary)}
             else {PlayButtons(items:tracks)}
             if playlist {
+                if !tracks.isEmpty {BatchButton(tracks:tracks,title:"Скачать плейлист")}
+                BatchPanel()
                 ForEach(Array(tracks.enumerated()),id:\.offset){i,s in Button{p.start(tracks,i)}label:{TrackLine(song:s)}.buttonStyle(.plain).contextMenu{Actions(s:s)}}
                 .onDelete{p.lib.lists[title]?.remove(atOffsets:$0)}.onMove{p.lib.lists[title]?.move(fromOffsets:$0,toOffset:$1)}
             }else {Rows(items:tracks)}
@@ -142,6 +152,8 @@ struct LikesLibrary:View {
     var body:some View {
         List {
             if !p.lib.cloudLikes.isEmpty {
+                BatchButton(title:"Скачать все лайки")
+                BatchPanel()
                 PlayButtons(items:p.lib.cloudLikes)
                 Rows(items:p.lib.cloudLikes)
             } else if busy {ProgressView()}
