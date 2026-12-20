@@ -34,6 +34,13 @@ actor DownloadService {
         let ext=try original.format(response)
         let local=temp.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+"."+ext)
         try FileManager.default.moveItem(at:temp,to:local)
+        return try await install(song,local:local,ext:ext)
+    }
+    func saveStream(_ song:Song,url:URL,progress:@Sendable (Double) async -> Void) async throws->OfflineTrack {
+        let local=try await SegmentCache(session:session).assemble(url,expected:song.seconds,progress:progress)
+        return try await install(song,local:local,ext:"mp4")
+    }
+    private func install(_ song:Song,local:URL,ext:String) async throws->OfflineTrack {
         defer {try? FileManager.default.removeItem(at:local)}
         let asset=AVURLAsset(url:local)
         let playable=try await asset.load(.isPlayable)
@@ -71,8 +78,9 @@ extension Player {
     func download(_ song:Song) {
         guard song.file==nil,stored(song)==nil,transfers[song.id]==nil else{return}
         let selection=quality
+        downloadNote=nil
         transfers[song.id]=Task {
-            defer {transfers[song.id]=nil}
+            defer {transfers[song.id]=nil;progressByID[song.id]=nil}
             do {
                 let item:OfflineTrack
                 do {
@@ -87,14 +95,13 @@ extension Player {
                         hls=stream.hls
                     }
                     if hls {
-                        let location=try await PlaybackCache.shared.fetch(source,title:song.title)
-                        item=try await DownloadService.shared.savePackage(song,location:location)
+                        item=try await cacheHLS(song,source:source,selection:selection)
                     }else{
                         item=try await DownloadService.shared.save(song,original:Original(url:source.url,ext:""))
                     }
                 }catch{
                     try Task.checkCancellation()
-                    let reason=error.localizedDescription
+                    let reason=Self.report(error)
                     guard !lib.profile.isEmpty,let token=Vault.read(),
                           let original=try? await Cloud.shared.original(song.id,token:token) else {
                         throw Problem("Не удалось сохранить поток. "+reason)
@@ -104,10 +111,46 @@ extension Player {
                 downloads.insert(item,at:0)
                 if current?.id==song.id {updateCover(song)}
                 if song.art != nil && !FileManager.default.fileExists(atPath:OfflineStore.shared.cover(song.id).path) {
-                    message="Трек сохранён. Обложку не удалось загрузить. При следующем запуске RustWave повторит попытку."
+                    downloadNote="Трек сохранён. Обложку не удалось загрузить. При следующем запуске RustWave повторит попытку."
                 }
-            }catch{if !Task.isCancelled {message=error.localizedDescription}}
+            }catch{if !Task.isCancelled {downloadNote=Self.report(error)}}
         }
+    }
+    static func report(_ error:Error)->String {
+        if let problem=error as? Problem {return problem.localizedDescription}
+        let ns=error as NSError
+        let cause=(ns.userInfo[NSUnderlyingErrorKey] as? NSError).map{" / \($0.domain) \($0.code)"} ?? ""
+        return "\(ns.localizedDescription) (\(ns.domain) \(ns.code)\(cause))"
+    }
+    private func cacheHLS(_ song:Song,source:AVURLAsset,selection:Quality) async throws->OfflineTrack {
+        let update:@Sendable (Double) async->Void = { [weak self] value in
+            await self?.recordProgress(song.id,value)
+        }
+        var detail=""
+        do {
+            return try await DownloadService.shared.saveStream(song,url:source.url,progress:update)
+        }catch {
+            try Task.checkCancellation()
+            detail=Self.report(error)
+        }
+        // A live player's signed URL may expire. Resolve a fresh fixed-quality rendition.
+        do {
+            let fresh=try await Cloud.shared.stream(song.id,quality:selection == .automatic ? .best:selection)
+            if fresh.hls && fresh.url != source.url {
+                return try await DownloadService.shared.saveStream(song,url:fresh.url,progress:update)
+            }
+        }catch {try Task.checkCancellation();detail=Self.report(error)}
+        progressByID[song.id]=nil
+        do {
+            let location=try await PlaybackCache.shared.fetch(source,title:song.title)
+            return try await DownloadService.shared.savePackage(song,location:location)
+        }catch{
+            throw Problem("AAC — "+detail+"\nHLS — "+Self.report(error))
+        }
+    }
+    private func recordProgress(_ id:String,_ value:Double){
+        if let old=progressByID[id],value>=old,value-old<0.015 && value<1{return}
+        progressByID[id]=value
     }
     func removeDownload(_ song:Song){
         guard stored(song) != nil else{return}
@@ -118,7 +161,7 @@ extension Player {
                 if playing {load(from:playhead(),autoplay:true)}
                 else {streamLabel="";load(from:elapsed,autoplay:false)}
             }
-        }catch{message=error.localizedDescription}
+        }catch{downloadNote=Self.report(error)}
     }
 }
 
@@ -131,7 +174,13 @@ struct DownloadButton:View {
             Group {
                 if p.transfers[song.id] != nil {
                     Button{p.transfers[song.id]?.cancel()}label:{
-                        ZStack{ProgressView().controlSize(.regular);Image(systemName:"stop.fill").font(.system(size:8))}
+                        ZStack{
+                            if let value=p.progressByID[song.id] {
+                                Circle().stroke(.secondary.opacity(0.3),lineWidth:2)
+                                Circle().trim(from:0,to:value).stroke(style:StrokeStyle(lineWidth:2.5,lineCap:.round)).rotationEffect(.degrees(-90)).animation(.linear(duration:0.18),value:value)
+                            }else{ProgressView().controlSize(.regular)}
+                            Image(systemName:"stop.fill").font(.system(size:8))
+                        }.frame(width:24,height:24)
                     }.accessibilityLabel("Отменить загрузку")
                 } else if p.stored(song) != nil {
                     Button{confirm=true}label:{Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)}
@@ -161,5 +210,21 @@ struct DownloadLibrary:View {
                 Rows(items:songs)
             }
         }.navigationTitle("Загрузки").listStyle(.plain)
+    }
+}
+
+
+struct DownloadNote:View {
+    @EnvironmentObject var p:Player
+    var body:some View {
+        if let note=p.downloadNote {
+            HStack(alignment:.top,spacing:10){
+                Image(systemName:"arrow.down.circle")
+                Text(note).font(.footnote.weight(.medium)).frame(maxWidth:.infinity,alignment:.leading)
+                Button{p.downloadNote=nil}label:{Image(systemName:"xmark.circle.fill").font(.title2)}
+                    .accessibilityLabel("Закрыть сообщение")
+            }.padding(14).foregroundStyle(.white).background(.black.opacity(0.88),in:RoundedRectangle(cornerRadius:18))
+            .padding(.horizontal,14).padding(.top,12)
+        }
     }
 }

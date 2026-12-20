@@ -15,9 +15,10 @@ struct Root:View {
             NavigationStack{Shelf()}.safeAreaInset(edge:.bottom,spacing:0){Mini()}.tabItem{Label("Медиатека",systemImage:"music.note.list")}.tag(1)
             NavigationStack{Search()}.safeAreaInset(edge:.bottom,spacing:0){Mini()}.tabItem{Label("Поиск",systemImage:"magnifyingglass")}.tag(2)
         }
-        .sheet(isPresented:$p.expanded){Now().presentationDragIndicator(.visible)}
+        .overlay(alignment:.top){if !p.expanded {DownloadNote()}}
+        .sheet(isPresented:$p.expanded){Now().presentationDragIndicator(.visible).interactiveDismissDisabled(!p.transfers.isEmpty)}
         .sheet(item:Binding(get:{p.expanded ? nil : p.adding},set:{p.adding=$0})){s in Add(song:s)}
-        .modifier(Notice())
+        .modifier(Notice(root:true))
         .task{
             do{try await p.connect()}
             catch let error as URLError where [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.timedOut].contains(error.code) {
@@ -27,9 +28,10 @@ struct Root:View {
     }
 }
 struct Notice:ViewModifier {
+    var root=false
     @EnvironmentObject var p:Player
     func body(content:Content)->some View {
-        content.alert("RustWave",isPresented:Binding(get:{p.message != nil},set:{if !$0 {p.message=nil}})){Button("ОК"){p.message=nil}} message:{Text(p.message ?? "")}
+        content.alert("RustWave",isPresented:Binding(get:{p.message != nil && (!root || !p.expanded)},set:{if !$0 && (!root || !p.expanded) {p.message=nil}})){Button("ОК"){p.message=nil}} message:{Text(p.message ?? "")}
     }
 }
 struct Art:View {

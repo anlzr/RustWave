@@ -114,6 +114,7 @@ struct Now:View {
                     }.padding(.horizontal,28).padding(.vertical,24).frame(minHeight:geo.size.height)
                 }
             }.foregroundStyle(.white).tint(.white).preferredColorScheme(.dark)
+            .overlay(alignment:.top){DownloadNote()}
             .sheet(item:$p.adding){Add(song:$0)}.sheet(isPresented:$equalizer){NavigationStack{Equalizer()}}.modifier(Notice())
         }
     }

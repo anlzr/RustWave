@@ -14,6 +14,8 @@ struct Library: Codable {
     static let home = URL.documentsDirectory
     private static let writer=DispatchQueue(label:"app.anlzr.rustwave.library",qos:.utility)
     @Published var downloads=[OfflineTrack]()
+    @Published var downloadNote:String?
+    @Published var progressByID=[String:Double]()
     @Published var transfers=[String:Task<Void,Never>]()
     @Published var pendingLikes=[String:Bool]()
     var likesRevision=0,accountEpoch=UUID()
