@@ -4,7 +4,7 @@
 
 Плеер SoundCloud для iOS 18 и новее. Персональная волна, рилсы, лайки, локальные плейлисты и музыка из приложения «Файлы».
 
-**RustWave 1.3** · Файл для подписи — `RustWave-1.3-unsigned.ipa`.
+**[Скачать RustWave 1.3 для iPhone (.ipa)](https://github.com/anlzr/RustWave/releases/download/v1.3/RustWave-1.3-unsigned.ipa)** · [Релиз и контрольные суммы](https://github.com/anlzr/RustWave/releases/tag/v1.3)
 
 ## Загрузки
 
