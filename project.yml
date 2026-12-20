@@ -1,0 +1,27 @@
+name: RustWave
+targets:
+  RustWave:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - Sources
+      - path: Resources/Icon120.png
+        buildPhase: resources
+      - path: Resources/Icon180.png
+        buildPhase: resources
+      - path: Resources/WaveCover.png
+        buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
+      - path: COPYRIGHT
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.anlzr.rustwave
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: "3"

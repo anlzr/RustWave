@@ -1,0 +1,152 @@
+import SwiftUI
+import UniformTypeIdentifiers
+struct Shelf:View {
+    @EnvironmentObject var p:Player
+    @LocalState var importing=false
+    @LocalState var create=false
+    @LocalState var title=""
+    var body:some View {
+        List {
+            NavigationLink{Account()}label:{Label(p.lib.name.isEmpty ? "Подключить SoundCloud":p.lib.name,systemImage:"person.circle")}
+            Section {
+                NavigationLink{CollectionView(title:"Избранное",items:p.lib.favorites)}label:{Label("Избранное",systemImage:"bookmark.fill")}
+                NavigationLink{CollectionView(title:"История",items:p.lib.recent)}label:{Label("История",systemImage:"clock.arrow.circlepath")}
+                NavigationLink{CollectionView(title:"На iPhone",items:p.lib.files)}label:{Label("На iPhone",systemImage:"iphone")}
+                Button("Импорт из «Файлов»",systemImage:"square.and.arrow.down"){importing=true}
+            }
+            if !p.lib.profile.isEmpty {
+                Section("SoundCloud"){
+                    NavigationLink("Лайки"){LikesLibrary()}
+                    NavigationLink("Репосты"){Catalog(title:"Репосты",path:"stream/users/\(p.lib.profile)/reposts")}
+                    NavigationLink("Мои треки"){Catalog(title:"Мои треки",path:"users/\(p.lib.profile)/tracks")}
+                    NavigationLink("Мои подборки"){Catalog(title:"Мои подборки",path:"users/\(p.lib.profile)/playlists",hits:true)}
+                }
+            }
+            Section("Плейлисты на устройстве"){
+                Button("Создать плейлист",systemImage:"plus"){create=true}
+                ForEach(p.lib.lists.keys.sorted(),id:\.self){name in
+                    NavigationLink(name){CollectionView(title:name,items:[],playlist:true)}
+                }.onDelete{offsets in let names=p.lib.lists.keys.sorted();for i in offsets {p.lib.lists.removeValue(forKey:names[i])}}
+            }
+            Section {
+                QualityOptions()
+            } footer:{
+                Text("Авто подстраивается под сеть, если есть адаптивный поток. Экономия выбирает минимальный битрейт, высокое качество — максимальный из доступных. Нажмите на формат в плеере, чтобы переключить.")
+            }
+            NavigationLink{Equalizer()}label:{Label("Эквалайзер",systemImage:"slider.horizontal.3")}
+            if !p.lib.hidden.isEmpty {Button("Вернуть скрытые треки в волну"){p.lib.hidden=[]}}
+            Link("RustSound · GPL v3",destination:URL(string:"https://github.com/xqeiks1337/rustsound")!)
+        }.navigationTitle("Медиатека")
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.audio],allowsMultipleSelection:true){result in
+            do{p.importFiles(try result.get())}catch{p.message=error.localizedDescription}
+        }.alert("Новый плейлист",isPresented:$create){TextField("Название",text:$title);Button("Создать"){p.lib.lists[title]=[];title=""}.disabled(title.isEmpty || p.lib.lists[title] != nil);Button("Отмена",role:.cancel){}}
+    }
+}
+struct CollectionView:View {
+    @EnvironmentObject var p:Player
+    let title:String,items:[Song]
+    var playlist=false
+    var body:some View {
+        let tracks=playlist ? p.lib.lists[title] ?? [] : title=="Избранное" ? p.lib.favorites : items
+        List {
+            if tracks.isEmpty {Text("Здесь пока нет музыки").foregroundStyle(.secondary)}
+            else {PlayButtons(items:tracks)}
+            if playlist {
+                ForEach(Array(tracks.enumerated()),id:\.offset){i,s in Button{p.start(tracks,i)}label:{TrackLine(song:s)}.buttonStyle(.plain).contextMenu{Actions(s:s)}}
+                .onDelete{p.lib.lists[title]?.remove(atOffsets:$0)}.onMove{p.lib.lists[title]?.move(fromOffsets:$0,toOffset:$1)}
+            }else {Rows(items:tracks)}
+        }.listStyle(.plain).navigationTitle(title).toolbar{if playlist {EditButton()}}
+    }
+}
+struct Add:View {
+    @EnvironmentObject var p:Player
+    let song:Song
+    @LocalState var name=""
+    var body:some View {
+        NavigationStack{
+            List{
+                TextField("Новый плейлист",text:$name)
+                Button("Создать и добавить"){p.lib.lists[name]=[song];p.adding=nil}.disabled(name.isEmpty || p.lib.lists[name] != nil)
+                ForEach(p.lib.lists.keys.sorted(),id:\.self){key in
+                    Button(key){p.lib.lists[key]?.append(song);p.adding=nil}.disabled(p.lib.lists[key]?.contains(song)==true)
+                }
+            }.navigationTitle("В плейлист").toolbar{Button("Готово"){p.adding=nil}}
+        }.presentationDetents([.medium,.large])
+    }
+}
+struct Account:View {
+    @EnvironmentObject var p:Player
+    @LocalState var value=""
+    @LocalState var busy=false
+    @LocalState var status=""
+    var body:some View {
+        Form {
+            if !p.lib.profile.isEmpty {
+                Section("Подключённый профиль"){
+                    Label(p.lib.name,systemImage:"person.crop.circle.badge.checkmark")
+                    Text("В волне учитываются лайки SoundCloud (\(p.lib.cloudLikes.count)).")
+                    Button("Обновить"){login(nil)}
+                    Button("Выйти",role:.destructive){
+                        do{try Vault.clear();p.lib.profile="";p.lib.name="";p.resetLikes();status=""}catch{status=error.localizedDescription}
+                    }.disabled(busy)
+                }
+            }
+            Section {
+                SecureField("OAuth-токен",text:$value).autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive()
+                Button("Подключить"){login(value);value=""}.disabled(value.isEmpty || busy)
+                if busy {ProgressView()}
+                if !status.isEmpty {Text(status)}
+            }header:{Text("Вход в SoundCloud")}footer:{Text("Вставьте свой токен один раз. Он отправляется только SoundCloud и сохраняется в связке ключей этого iPhone. Когда срок действия закончится, понадобится новый токен.")}
+            Link("Войти или зарегистрироваться на сайте",destination:URL(string:"https://soundcloud.com/signin")!)
+            Text("Регистрация на сайте не подключает приложение автоматически. Для поиска и прослушивания публичной музыки вход не нужен.").font(.footnote).foregroundStyle(.secondary)
+        }.navigationTitle("Аккаунт")
+    }
+    func login(_ token:String?){
+        busy=true;status=""
+        Task{defer{busy=false};do{try await p.connect(token);status="Профиль обновлён"}catch{status=error.localizedDescription}}
+    }
+}
+struct Equalizer:View {
+    @EnvironmentObject var p:Player
+    @LocalState var name=""
+    var body:some View {
+        Form {
+            Section("Только для файлов на iPhone"){
+                ForEach(0..<10,id:\.self){i in
+                    HStack{
+                        Text("\(Int(Player.hz[i]))").frame(width:48,alignment:.leading)
+                        Slider(value:$p.lib.gains[i],in:-12...12,step:1)
+                        Text("\(Int(p.lib.gains[i]))").frame(width:30)
+                    }.font(.caption.monospacedDigit())
+                }
+                Button("Сбросить"){p.lib.gains=Array(repeating:0,count:10)}
+            }
+            Section("Пресеты"){
+                TextField("Название",text:$name)
+                Button("Сохранить"){p.lib.presets[name]=p.lib.gains;name=""}.disabled(name.isEmpty)
+                ForEach(p.lib.presets.keys.sorted(),id:\.self){key in Button(key){if let g=p.lib.presets[key]{p.lib.gains=g}}}
+            }
+        }.navigationTitle("Эквалайзер").onChange(of:p.lib.gains){p.applyEQ()}
+    }
+}
+struct LikesLibrary:View {
+    @EnvironmentObject var p:Player
+    @LocalState var busy=false
+    func refresh() async {
+        guard !busy else{return}
+        busy=true
+        defer{busy=false}
+        do{try await p.syncLikes()}catch{if !Task.isCancelled {p.message=error.localizedDescription}}
+    }
+    var body:some View {
+        List {
+            if !p.lib.cloudLikes.isEmpty {
+                PlayButtons(items:p.lib.cloudLikes)
+                Rows(items:p.lib.cloudLikes)
+            } else if busy {ProgressView()}
+            else {Text("Здесь появятся треки, которым вы поставили лайк в SoundCloud.").foregroundStyle(.secondary)}
+        }.listStyle(.plain).navigationTitle("Лайки").refreshable{await refresh()}
+        .task{if p.lib.cloudLikes.isEmpty {await refresh()}}
+    }
+}
+
