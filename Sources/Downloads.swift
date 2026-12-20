@@ -8,8 +8,23 @@ actor DownloadService {
         if let url=song.art,let image=await Covers.shared.image(url),let data=image.jpegData(compressionQuality:0.92){return data}
         return await Covers.shared.image(audio)?.jpegData(compressionQuality:0.92)
     }
-    func save(_ song:Song,token:String) async throws -> OfflineTrack {
-        let original=try await Cloud.shared.original(song.id,token:token)
+    func savePackage(_ song:Song,location:URL) async throws -> OfflineTrack {
+        var retained=false
+        defer {if !retained,OfflineStore.packagePath(location) != nil {try? FileManager.default.removeItem(at:location)}}
+        try Task.checkCancellation()
+        let asset=AVURLAsset(url:location)
+        let duration=try await asset.load(.duration).seconds
+        guard asset.assetCache?.isPlayableOffline==true,duration.isFinite,duration>0,
+              song.seconds<=0 || duration+max(3,song.seconds*0.02)>=song.seconds else{
+            throw Problem("Кэш неполный. Проверьте сеть и повторите загрузку.")
+        }
+        let cover=await jpeg(song,audio:location)
+        var copy=song;copy.seconds=duration
+        let record=try OfflineStore.shared.installPackage(copy,url:location,jpeg:cover)
+        retained=true
+        return record
+    }
+    func save(_ song:Song,original:Original) async throws -> OfflineTrack {
         try Task.checkCancellation()
         let (temp,response)=try await session.download(from:original.url)
         defer {try? FileManager.default.removeItem(at:temp)}
@@ -55,14 +70,37 @@ extension Player {
     func stored(_ song:Song)->OfflineTrack? {downloads.first{$0.id==song.id}}
     func download(_ song:Song) {
         guard song.file==nil,stored(song)==nil,transfers[song.id]==nil else{return}
-        guard !lib.profile.isEmpty,let token=Vault.read() else {
-            message="Для загрузки оригинала подключите SoundCloud в медиатеке."
-            return
-        }
+        let selection=quality
         transfers[song.id]=Task {
             defer {transfers[song.id]=nil}
             do {
-                let item=try await DownloadService.shared.save(song,token:token)
+                let item:OfflineTrack
+                do {
+                    let source:AVURLAsset
+                    let hls:Bool
+                    if current?.id==song.id,let existing=onlineAsset,!existing.url.isFileURL {
+                        source=existing
+                        hls=onlineHLS
+                    }else{
+                        let stream=try await Cloud.shared.stream(song.id,quality:selection)
+                        source=AVURLAsset(url:stream.url)
+                        hls=stream.hls
+                    }
+                    if hls {
+                        let location=try await PlaybackCache.shared.fetch(source,title:song.title)
+                        item=try await DownloadService.shared.savePackage(song,location:location)
+                    }else{
+                        item=try await DownloadService.shared.save(song,original:Original(url:source.url,ext:""))
+                    }
+                }catch{
+                    try Task.checkCancellation()
+                    let reason=error.localizedDescription
+                    guard !lib.profile.isEmpty,let token=Vault.read(),
+                          let original=try? await Cloud.shared.original(song.id,token:token) else {
+                        throw Problem("Не удалось сохранить поток. "+reason)
+                    }
+                    item=try await DownloadService.shared.save(song,original:original)
+                }
                 downloads.insert(item,at:0)
                 if current?.id==song.id {updateCover(song)}
                 if song.art != nil && !FileManager.default.fileExists(atPath:OfflineStore.shared.cover(song.id).path) {
@@ -116,7 +154,7 @@ struct DownloadLibrary:View {
         List {
             if !p.transfers.isEmpty {Text("Загружается треков: \(p.transfers.count)").foregroundStyle(.secondary)}
             if songs.isEmpty {
-                ContentUnavailableView("Загрузок пока нет",systemImage:"arrow.down.circle",description:Text("Нажмите стрелку рядом с треком. Если автор разрешил скачивание, музыка и обложка останутся внутри RustWave."))
+                ContentUnavailableView("Загрузок пока нет",systemImage:"arrow.down.circle",description:Text("Нажмите стрелку рядом с треком. Дождитесь зелёной галочки. Музыка и обложка останутся внутри RustWave."))
             } else {
                 PlayButtons(items:songs)
                 Text("Треков: \(songs.count)  ·  "+ByteCountFormatter.string(fromByteCount:p.downloads.reduce(0){$0+$1.bytes},countStyle:.file)).font(.footnote).foregroundStyle(.secondary)

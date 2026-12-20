@@ -38,6 +38,8 @@ struct Library: Codable {
         if let s=current,s.file==nil,stored(s)==nil {load(from:elapsed,autoplay:playing || loading)}
     }
     private var original=[Song]()
+    var onlineAsset:AVURLAsset?
+    var onlineHLS=false
     private let audio = AVPlayer()
     private let engine = AVAudioEngine(), node = AVAudioPlayerNode(), eq = AVAudioUnitEQ(numberOfBands:10)
     private var file:AVAudioFile?, offset=0.0
@@ -130,6 +132,7 @@ struct Library: Codable {
     }
     func load(from position:Double=0,autoplay:Bool=true){
         seekID=nil;task?.cancel();generation=UUID();node.stop();engine.stop();file=nil
+        onlineAsset=nil;onlineHLS=false
         audio.replaceCurrentItem(with:nil);playing=false;loading=false;elapsed=0;lastTime=0;counted=false;listened=0;ended=false
         guard let s=current else {return}
         duration=s.seconds;loading=true;streamLabel=s.file==nil ? "" : "На iPhone"
@@ -147,13 +150,18 @@ struct Library: Codable {
                     try engine.start();schedule(0)
                 } else {
                     let stream:Stream
-                    if let offline=stored(s),FileManager.default.fileExists(atPath:OfflineStore.shared.audio(offline).path) {
+                    if let offline=stored(s),OfflineStore.shared.available(offline) {
                         stream=Stream(url:OfflineStore.shared.audio(offline),label:"Офлайн")
                         duration=offline.song.seconds
-                    } else {stream=try await Cloud.shared.stream(s.id,quality:quality)}
+                    } else {
+                        if stored(s) != nil {downloads.removeAll{$0.id==s.id}}
+                        stream=try await Cloud.shared.stream(s.id,quality:quality)
+                    }
                     try Task.checkCancellation()
                     streamLabel=stream.label
-                    audio.replaceCurrentItem(with:AVPlayerItem(url:stream.url))
+                    let asset=AVURLAsset(url:stream.url)
+                    if !stream.url.isFileURL {onlineAsset=asset;onlineHLS=stream.hls}
+                    audio.replaceCurrentItem(with:AVPlayerItem(asset:asset))
                     if position>0 {
                         elapsed=position;lastTime=position
                         await audio.seek(to:CMTime(seconds:position,preferredTimescale:600))

@@ -48,6 +48,7 @@ enum Quality:String,CaseIterable {
 struct Stream {
     let url:URL
     let label:String
+    var hls=false
 }
 actor Cloud {
     static let shared = Cloud()
@@ -167,7 +168,7 @@ actor Cloud {
             if let obj=try? await get(endpoint,args) as? JSON,let raw=obj["url"] as? String,let url=URL(string:raw),url.scheme=="https" {
                 let preset=item["preset"] as? String ?? proto
                 let label=preset.hasPrefix("abr") ? "Авто · HLS" : preset.uppercased().replacingOccurrences(of:"_",with:" ").replacingOccurrences(of:"K",with:" кбит/с")
-                return Stream(url:url,label:label)
+                return Stream(url:url,label:label,hls:proto=="hls")
             }
         }
         throw Problem("Полная версия недоступна. Откройте трек в SoundCloud.")
