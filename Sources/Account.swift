@@ -28,12 +28,12 @@ enum Vault {
         authAttempt+=1
         let attempt=authAttempt
         do {
-            let (id,name)=try await Cloud.shared.me(value)
+            let (id,name,avatar)=try await Cloud.shared.me(value)
             try Task.checkCancellation()
             guard attempt==authAttempt else{return false}
             if input != nil {try Vault.save(value)} else if value != Vault.read(){return false}
             if lib.profile != id {resetLikes()}
-            lib.profile=id;lib.name=name
+            lib.profile=id;lib.name=name;lib.avatar=avatar
             try await syncLikes(attempt:attempt)
             return attempt==authAttempt
         } catch {

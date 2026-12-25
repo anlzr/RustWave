@@ -7,6 +7,7 @@ struct Library: Codable {
     var lists=[String:[Song]]()
     var heard=Set<String>(), hidden=Set<String>()
     var profile="", name=""
+    var avatar:URL?
     var gains = Array(repeating:Float(0),count:10)
     var presets=[String:[Float]]()
 }
@@ -248,27 +249,37 @@ struct Library: Codable {
         else if mode==1 {index=0;load()}
         else {pause();ended=true}
     }
-    func radio(_ seed:Song?=nil){
+    private(set) var stationTaste:WaveTaste?
+    func recommendations(_ taste:WaveTaste,seed:Song?=nil,skip:Set<String>=[]) async throws -> [Song]{
+        let likes=lib.favorites+lib.cloudLikes
+        let seeds=Discovery.seeds(seed,lib.recent,likes,lib.heard,lib.hidden)
+        let excluded=taste.exclude(hidden:lib.hidden,heard:lib.heard,known:lib.recent+likes).union(skip)
+        return try await Cloud.shared.station(seeds,taste:taste,likes:likes,excluding:excluded)
+    }
+    func playStation(_ items:[Song],taste:WaveTaste?){
+        guard !items.isEmpty else{return}
+        stationTaste=taste
+        start(items,radio:true)
+    }
+    func radio(_ seed:Song?=nil,taste:WaveTaste=WaveTaste()){
         sessionID=UUID();let key=sessionID;refill?.cancel();refill=nil
         wave=false;finding=true
-        let seeds=Discovery.seeds(seed,lib.recent,lib.favorites+lib.cloudLikes,lib.heard,lib.hidden)
         refill=Task {
             do {
-                let items=try await Cloud.shared.wave(seeds,excluding:lib.hidden)
+                let items=try await recommendations(taste,seed:seed)
                 guard key==sessionID else{return}
                 guard !items.isEmpty else {throw Problem("Пока нет новых рекомендаций.")}
-                start(items,radio:true)
+                playStation(items,taste:seed==nil ? taste:nil)
             }catch{if key==sessionID {finding=false;message=error.localizedDescription;refill=nil}}
         }
     }
     func extend(){
         guard refill==nil else{return}
         let key=sessionID, seen=Set(queue.map(\.id)).union(lib.hidden)
-        let seeds=Discovery.seeds(current,lib.recent,lib.favorites+lib.cloudLikes,lib.heard,lib.hidden)
         refill=Task {
             defer {if sessionID==key {refill=nil}}
             do {
-                let more=try await Cloud.shared.wave(seeds,excluding:seen)
+                let more=try await recommendations(stationTaste ?? WaveTaste(),seed:current,skip:seen)
                 guard key==sessionID else{return}
                 queue+=more;original+=more
                 if ended && !more.isEmpty {next()} else if ended {message="Рекомендации закончились. Запустите новую волну."}

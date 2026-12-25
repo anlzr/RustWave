@@ -38,10 +38,10 @@ extension Cloud {
         let data=try await account(token,"tracks/"+id+"/download","GET")
         return try Original.resolve(data,metadata:meta)
     }
-    func me(_ token:String) async throws -> (String,String) {
+    func me(_ token:String) async throws -> (String,String,URL?) {
         let data=try await account(token,"me","GET")
         guard let j=try JSONSerialization.jsonObject(with:data) as? JSON,let id=j["id"] as? NSNumber,let name=j["username"] as? String else {throw Problem("Не удалось проверить профиль.")}
-        return (id.stringValue,name)
+        return (id.stringValue,name,(j["avatar_url"] as? String).flatMap(URL.init(string:)))
     }
     func social(_ token:String,_ user:String,_ id:String,_ repost:Bool,_ remove:Bool) async throws {
         guard UInt64(user) != nil && UInt64(id) != nil else{throw Problem("Профиль не подключён.")}

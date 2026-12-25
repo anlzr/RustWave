@@ -164,12 +164,15 @@ struct Reels:View {
 
 
 struct QualityOptions:View {
+    var inShelf=false
     @EnvironmentObject var p:Player
     var body:some View {
-        Picker("Качество",selection:Binding(get:{p.quality},set:{p.selectQuality($0)})){
+        Picker(selection:Binding(get:{p.quality},set:{p.selectQuality($0)})){
             ForEach(Quality.allCases,id:\.self){q in
                 Label(q.rawValue,systemImage:q == .automatic ? "antenna.radiowaves.left.and.right" : q == .best ? "waveform" : "leaf.fill").tag(q)
             }
+        } label:{
+            if inShelf {ShelfLabel("Качество","hifispeaker.fill",.blue)} else {Text("Качество")}
         }
     }
 }

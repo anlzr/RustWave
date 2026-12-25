@@ -10,6 +10,7 @@ metadata.update(CFBundleName='Wave',CFBundleExecutable='Wave',CFBundleIdentifier
     UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'])
 files={'Wave':binary,'LICENSE.txt':P('LICENSE').read_bytes(),'COPYRIGHT.txt':P('COPYRIGHT').read_bytes(),'Info.plist':plistlib.dumps(metadata,fmt=plistlib.FMT_BINARY),
     'AppIcon60x60@2x.png':P('Resources/Icon120.png').read_bytes(),
+    'WaveLight.png':P('Resources/WaveLight.png').read_bytes(),
     'WaveCover.png':P('Resources/Icon180.png').read_bytes(),'AppIcon60x60@3x.png':P('Resources/Icon180.png').read_bytes()}
 magic,cpu,sub,kind,count=struct.unpack_from('<5I',binary)
 assert (magic,cpu,sub,kind)==(0xfeedfacf,0x100000c,0,2)
@@ -25,7 +26,7 @@ for i in range(count):
         assert path.startswith((b'/System/Library/Frameworks/',b'/usr/lib/')),path
     offset+=size
 assert 0x1d not in commands and 0x80000028 in commands and 0x32 in commands
-ipa=P('../RustWave-1.8.1-unsigned.ipa')
+ipa=P('../RustWave-1.9-unsigned.ipa')
 base='Payload/Wave.app/'
 with zipfile.ZipFile(ipa,'w') as archive:
     for name,data in files.items():

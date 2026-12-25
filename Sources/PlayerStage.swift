@@ -24,6 +24,7 @@ struct Transport:View {
     @Environment(\.accessibilityReduceMotion) var reduce
     let part:PlayerPart
     var large=false
+    var heart=false
     let song:Song
     private var size:CGFloat {
         switch part {
@@ -50,7 +51,7 @@ struct Transport:View {
             ZStack{
                 switch part {
                 case .star:
-                    Image(systemName:p.liked(song) ? "star.fill":"star")
+                    Image(systemName:heart ? (p.liked(song) ? "heart.fill":"heart"):(p.liked(song) ? "star.fill":"star"))
                         .foregroundStyle(p.liked(song) ? Color.yellow:Color.primary)
                         .symbolEffect(.bounce,value:reduce ? false:p.liked(song))
                 case .play:
@@ -100,13 +101,14 @@ struct PlayerStage:View {
     @Environment(\.librarySizing) var sizing
     @Environment(\.accessibilityReduceMotion) var reduce
     let dock:Anchor<CGRect>?
+    let onHome:Bool
     @LocalState private var motion=PlayerMotion()
     var body:some View {
         if let song=p.current {
             GeometryReader{geo in
                 let base=dock.map{geo[$0]} ?? CGRect(x:0,y:geo.size.height-116,width:geo.size.width,height:64)
                 let edges=geo.safeAreaInsets
-                Mini(song:song,motion:motion)
+                Mini(song:song,motion:motion,onHome:onHome)
                     .frame(width:base.width,height:base.height)
                     .modifier(PlayerTouch(motion:motion))
                     .position(x:base.midX,y:base.midY)
@@ -131,6 +133,7 @@ struct Mini:View {
     @EnvironmentObject var p:Player
     let song:Song
     let motion:PlayerMotion
+    let onHome:Bool
     var body:some View {
         HStack(spacing:1){
             Button{interaction.expanded=true}label:{
@@ -143,21 +146,22 @@ struct Mini:View {
                     Spacer(minLength:0)
                 }.frame(height:46).contentShape(Rectangle())
             }.accessibilityHint("Раскрыть плеер")
-            Transport(part:.star,song:song)
+            Transport(part:.star,heart:onHome,song:song)
             Transport(part:.play,song:song)
-            Transport(part:.next,song:song)
+            if !onHome {Transport(part:.next,song:song)}
         }
         .buttonStyle(.plain).padding(.horizontal,7).frame(height:56)
-        .overlay(alignment:.bottom){
+        .overlay(alignment:onHome ? .top:.bottom){
             TimelineView(.animation(minimumInterval:0.25,paused: !p.playing || interaction.expanded || interaction.tracking)){_ in
                 GeometryReader{g in
-                    Capsule().fill(.pink.opacity(0.85)).frame(width:g.size.width*min(1,max(0,p.playhead()/max(0.01,p.duration))))
+                    Capsule().fill(onHome ? Color.yellow:Color.pink.opacity(0.85)).frame(width:g.size.width*min(1,max(0,p.playhead()/max(0.01,p.duration))))
                 }
             }.frame(height:2).padding(.horizontal,16).allowsHitTesting(false)
         }
-        .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+        .background(onHome ? Color(white:0.18):Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:onHome ? 13:18,style:.continuous))
         .shadow(color:.black.opacity(0.12),radius:8,y:2)
-        .padding(.horizontal,10)
+        .padding(.horizontal,onHome ? 16:10)
+        .accessibilityAction(named:"Следующий трек"){p.swipe(.next)}
         .accessibilityAction(named:"Предыдущий трек"){p.swipe(.previous)}
     }
 }

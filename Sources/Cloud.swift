@@ -66,6 +66,52 @@ enum StreamIssue:Error,LocalizedError {
         }
     }
 }
+struct WaveTaste:Codable,Hashable {
+    enum Character:String,CaseIterable,Codable {case favorite="Любимое",new="Незнакомое",popular="Популярное"}
+    enum Mood:String,CaseIterable,Codable {
+        case energy="Бодрое",happy="Весёлое",calm="Спокойное",sad="Грустное"
+        var keyword:String {
+            switch self {case .energy:return "energetic";case .happy:return "happy";case .calm:return "chill";case .sad:return "sad"}
+        }
+    }
+    enum Activity:String,CaseIterable,Codable {
+        case wake="Просыпаюсь",drive="В дороге",work="Работаю",run="Тренируюсь"
+        var keyword:String {
+            switch self {case .wake:return "morning";case .drive:return "driving";case .work:return "focus";case .run:return "workout"}
+        }
+    }
+    enum Language:String,CaseIterable,Codable {case russian="Русский",foreign="Иностранный"}
+    var character:Character?
+    var mood:Mood?
+    var activity:Activity?
+    var language:Language?
+    static let key="waveTaste.v1"
+    static var saved:Self {
+        guard let data=UserDefaults.standard.data(forKey:key),let value=try? JSONDecoder().decode(Self.self,from:data) else{return Self()}
+        return value
+    }
+    func save(){if let data=try? JSONEncoder().encode(self){UserDefaults.standard.set(data,forKey:Self.key)}}
+    var query:String {
+        [mood?.keyword,activity?.keyword,language == .russian ? "русская музыка":nil].compactMap{$0}.joined(separator:" ")
+    }
+    func accepts(_ song:Song)->Bool {
+        guard let language else{return true}
+        let cyrillic=song.title.range(of:"[А-Яа-яЁё]",options:.regularExpression) != nil
+        return cyrillic == (language == .russian)
+    }
+    func exclude(hidden:Set<String>,heard:Set<String>,known:[Song])->Set<String>{
+        character == .new ? hidden.union(heard).union(known.map(\.id)):hidden
+    }
+    func select(_ items:[Song],excluding:Set<String>,likes:[Song])->[Song] {
+        var seen=excluding
+        let candidates=items.filter{seen.insert($0.id).inserted && accepts($0)}
+        guard character == .favorite else{return Array(candidates.prefix(24))}
+        let artists=Set(likes.map(\.artist))
+        let preferred=candidates.filter{artists.contains($0.artist)}
+        return Array((preferred+candidates.filter{!artists.contains($0.artist)}).prefix(24))
+    }
+}
+
 struct Discovery {
     static func seeds(_ first:Song?, _ recent:[Song], _ likes:[Song], _ heard:Set<String>, _ excluded:Set<String>)->[String] {
         let fav = Set(likes.map(\.id))
@@ -191,6 +237,27 @@ actor Cloud {
         let slug = text.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:"https://soundcloud.com/",with:"").trimmingCharacters(in:CharacterSet(charactersIn:"@/"))
         guard let j = try await get("resolve",["url":"https://soundcloud.com/"+slug]) as? JSON,j["kind"] as? String == "user",let id = j["id"] as? NSNumber,let name = j["username"] as? String else {throw Problem("Укажите ссылку на профиль SoundCloud.")}
         return (id.stringValue,name)
+    }
+    func station(_ ids:[String],taste:WaveTaste,likes:[Song],excluding:Set<String>) async throws -> [Song] {
+        if taste == WaveTaste() {return try await wave(ids,excluding:excluding)}
+        var tracks=[Song]()
+        if taste.character == .favorite && taste.query.isEmpty {
+            tracks=likes.shuffled()
+            let chosen=taste.select(tracks,excluding:excluding,likes:likes)
+            if chosen.count==24 {return chosen}
+        }
+        try Task.checkCancellation()
+        if !taste.query.isEmpty {
+            let hits=try await list("search/tracks",query:taste.query)
+            if taste.character == .popular {tracks+=hits}else{tracks+=hits.shuffled()}
+        } else if taste.character == .popular {
+            tracks=try await list("charts")
+        } else {
+            do {tracks+=try await wave(ids,excluding:excluding)}
+            catch {if tracks.isEmpty {throw error}}
+        }
+        try Task.checkCancellation()
+        return taste.select(tracks,excluding:excluding,likes:likes)
     }
     func wave(_ ids:[String],excluding:Set<String>) async throws -> [Song] {
         var seen = excluding.union(ids), out = [Song]()

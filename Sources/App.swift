@@ -25,12 +25,14 @@ struct Root:View {
     @LocalState var tab=0
     var body:some View {
         TabView(selection:$tab){
-            NavigationStack{Home()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:0)}.tabItem{Label("Главная",systemImage:"house.fill")}.tag(0)
+            NavigationStack{Home(tab:$tab)}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:0)}.tabItem{Label("Главная",systemImage:"house.fill")}.tag(0)
             NavigationStack{Shelf()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:1)}.tabItem{Label("Медиатека",systemImage:"music.note.list")}.tag(1)
             NavigationStack{Search()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:2)}.tabItem{Label("Поиск",systemImage:"magnifyingglass")}.tag(2)
         }
+        .tint(tab==0 ? Color.white:Color.pink)
+        .preferredColorScheme(tab==0 ? .dark:nil)
         .modifier(LibraryInteraction())
-        .overlayPreferenceValue(PlayerDock.self){bounds in PlayerStage(dock:bounds[tab])}
+        .overlayPreferenceValue(PlayerDock.self){bounds in PlayerStage(dock:bounds[tab],onHome:tab==0)}
         .overlay(alignment:.top){DownloadNote()}
         .sheet(item:$p.adding){s in Add(song:s)}
         .modifier(Notice())
@@ -126,93 +128,6 @@ struct Rows:View {
                 }
             }.contextMenu{if !preview {Actions(s:s)}}.compactTrackInsets()
         }
-    }
-}
-struct Banner:View {
-    @EnvironmentObject private var interaction:PlayerInteraction
-    @EnvironmentObject var p:Player
-    @Environment(\.accessibilityReduceMotion) var reduce
-    var body:some View {
-        Button{if p.wave && p.playing {interaction.expanded=true}else if !p.finding {p.radio()}}label:{
-            ZStack(alignment:.bottomLeading){
-                LinearGradient(colors:[Color(red:0.21,green:0.04,blue:0.34),.purple,.pink,.orange],startPoint:.bottomLeading,endPoint:.topTrailing)
-                TimelineView(.animation(minimumInterval:1/25,paused:reduce || interaction.expanded || interaction.tracking)){ t in
-                    Canvas {ctx,size in
-                        let phase=t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:20)*0.94
-                        for i in 0..<38 {
-                            var line=Path()
-                            let a=Double(i)/38
-                            for x in stride(from:0.0,through:Double(size.width)+3,by:3){
-                                let r=x/Double(size.width)
-                                let y=89+sin(5*r+phase+2*a)*42+cos(9*r-phase+3*a)*19+a*38
-                                let point=CGPoint(x:x,y:y)
-                                if x==0 {line.move(to:point)} else {line.addLine(to:point)}
-                            }
-                            ctx.stroke(line,with:.color(.white.opacity(0.22+a*0.46)),lineWidth:1)
-                        }
-                    }
-                }
-                LinearGradient(colors:[.clear,.black.opacity(0.52)],startPoint:.center,endPoint:.bottom)
-                HStack{
-                    VStack(alignment:.leading){Text("Моя волна").font(.title.bold());Text(p.finding ? "Подбираем треки…" : p.wave ? "Сейчас играет":"По вашим лайкам и истории").font(.footnote.weight(.medium))}
-                    Spacer();Image(systemName:p.wave ? "waveform.circle.fill":"play.circle.fill").font(.system(size:48))
-                }.foregroundStyle(.white).padding(18)
-            }.frame(height:218).clipShape(RoundedRectangle(cornerRadius:22))
-        }.buttonStyle(.plain)
-    }
-}
-struct Home:View {
-    @Environment(\.librarySizing) var sizing
-    @EnvironmentObject var p:Player
-    @LocalState var picks=[Song]()
-    @LocalState var error=""
-    @LocalState var reels=false
-    @LocalState var source=MixSource.suggested
-    @LocalState var fetching=true
-    private var tracks:[Song] {
-        switch source {
-        case .suggested:return picks.filter{!p.lib.hidden.contains($0.id)}
-        case .likes:return p.lib.cloudLikes
-        case .favorites:return p.lib.favorites
-        case .local:return p.downloads.map(\.song)+p.lib.files
-        }
-    }
-    func refresh() async {
-        fetching=true
-        defer{fetching=false}
-        do {picks=try await Cloud.shared.wave(Discovery.seeds(nil,p.lib.recent,p.lib.favorites+p.lib.cloudLikes,p.lib.heard,p.lib.hidden),excluding:p.lib.hidden);error=""}
-        catch {self.error=error.localizedDescription}
-    }
-    var body:some View {
-        ScrollView{
-            LazyVStack(alignment:.leading,spacing:10){
-                Banner()
-                Button{reels=true}label:{Label("Рилсы",systemImage:"rectangle.stack.fill").font(.headline).frame(maxWidth:.infinity).padding(.vertical,7)}.buttonStyle(.bordered).disabled(!picks.contains{!p.lib.hidden.contains($0.id)})
-                if !p.lib.recent.isEmpty {
-                    Text("Недавно слушали").font(.title3.bold())
-                    HistoryCarousel()
-                }
-                MixPicker(source:$source)
-                let items=tracks
-                if items.isEmpty {
-                    if source == .suggested && fetching {
-                        PulseLabel(title:"Подбираем треки…").frame(maxWidth:.infinity)
-                    }else if source == .suggested && !error.isEmpty {
-                        Text(error);Button("Повторить"){Task{await refresh()}}
-                    }else{Text(source.empty).font(.subheadline).foregroundStyle(.secondary)}
-                }else{
-                    LazyVStack(spacing:2*sizing.inset){Rows(items:items)}.id(source).transition(.opacity)
-                }
-            }.padding(.horizontal).padding(.bottom)
-        }
-        .background(LinearGradient(colors:[source.tint.opacity(0.13),.clear],startPoint:.topLeading,endPoint:.bottom).ignoresSafeArea())
-        .navigationTitle("Главная").refreshable{
-            if source == .likes && !p.lib.profile.isEmpty {
-                do{try await p.syncLikes()}catch{p.message=error.localizedDescription}
-            }else if source == .suggested {await refresh()}
-        }.task{if picks.isEmpty {await refresh()}}
-        .toolbar{NavigationLink{Account()}label:{Image(systemName:"person.crop.circle").font(.title2)}}
-        .fullScreenCover(isPresented:$reels){Reels(items:picks.filter{!p.lib.hidden.contains($0.id)})}
     }
 }
 struct Search:View {

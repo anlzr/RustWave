@@ -7,10 +7,12 @@ struct Vault {
     static func save(_ value:String)throws{}
 }
 struct Library {
+    var avatar:URL?
     var profile="123",name="Demo",cloudLikes=[Song](), favorites=[Song]()
 }
 @MainActor final class Player {
     var lib=Library(), accountEpoch=UUID(), likesRevision=0
+    var authAttempt=0
     var pendingLikes=[String:Bool]()
     var message:String?
     func info(){}
@@ -20,7 +22,7 @@ struct Library {
 @MainActor final class Cloud {
     static let shared=Cloud()
     var fail=false,calls=[Bool]()
-    func me(_ token:String) async throws ->(String,String){("123","Demo")}
+    func me(_ token:String) async throws ->(String,String,URL?){("123","Demo",nil)}
     func likesPage(_ path:String) async throws ->([Song],String?){
         path=="more" ? ([Song(id:"1"),Song(id:"2")],nil) : ([Song(id:"1")],"more")
     }

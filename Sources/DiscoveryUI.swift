@@ -1,57 +1,5 @@
 import SwiftUI
 
-enum MixSource:String,CaseIterable {
-    case suggested="Для вас", likes="Лайки", favorites="Избранное", local="Офлайн"
-    var tint:Color {
-        switch self {
-        case .suggested:return .pink
-        case .likes:return .orange
-        case .favorites:return .indigo
-        case .local:return .teal
-        }
-    }
-    var empty:String {
-        switch self {
-        case .suggested:return "Обновите подборку, потянув вниз."
-        case .likes:return "Здесь появятся ваши лайки SoundCloud."
-        case .favorites:return "Добавляйте треки в избранное через меню трека."
-        case .local:return "Здесь появятся загрузки и музыка из «Файлов»."
-        }
-    }
-}
-
-struct MixPicker:View {
-    @Binding var source:MixSource
-    @Environment(\.accessibilityReduceMotion) var reduce
-    @Namespace private var space
-    var body:some View {
-        ScrollViewReader{proxy in
-            ScrollView(.horizontal,showsIndicators:false){
-                HStack(spacing:6){
-                    ForEach(MixSource.allCases,id:\.self){item in
-                        let selected=item==source
-                        Button{
-                            withAnimation(reduce ? nil:.smooth(duration:0.3)){
-                                source=item
-                                proxy.scrollTo(item,anchor:.center)
-                            }
-                        }label:{
-                            Text(item.rawValue).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(selected ? Color(uiColor:.systemBackground):.primary)
-                                .padding(.horizontal,14).padding(.vertical,8)
-                                .background{
-                                    if selected {
-                                        Capsule().fill(.primary).matchedGeometryEffect(id:"filter",in:space)
-                                    }else{Capsule().fill(.secondary.opacity(0.10))}
-                                }.frame(minHeight:44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).id(item).accessibilityAddTraits(selected ? .isSelected:[])
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct HistoryCarousel:View {
     @Environment(\.librarySizing) var sizing
     @ScaledMetric(relativeTo:.subheadline) private var titleSize:CGFloat=14
