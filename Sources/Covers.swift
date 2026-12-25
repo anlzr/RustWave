@@ -39,6 +39,11 @@ actor Covers {
         if let result {images.setObject(result,forKey:url as NSURL,cost:Int(result.size.width*result.size.height)*4)}
         return result
     }
+    // A tiny colour map is enough for the soft backdrop. Prepare it off the main actor.
+    func backdrop(_ url:URL) async -> UIImage? {
+        guard let image=await image(url),!Task.isCancelled else{return nil}
+        return image.preparingThumbnail(of:CGSize(width:7,height:7))
+    }
     func preview(_ url:URL)->UIImage? {
         guard let thumb=URL(string:url.absoluteString.replacingOccurrences(of:"-t500x500.",with:"-large.")) else{return nil}
         return images.object(forKey:thumb as NSURL)
@@ -107,6 +112,27 @@ extension Player {
         artwork=MPMediaItemArtwork(boundsSize:image.size){size in
             guard size.width>0,size.height>0 else{return image}
             return image.preparingThumbnail(of:size) ?? image
+        }
+    }
+}
+
+struct PlayerBackdrop:View {
+    let url:URL?
+    @LocalState private var colors:UIImage?
+    var body:some View {
+        ZStack {
+            Color.indigo
+            if let colors {
+                Image(uiImage:colors).resizable().interpolation(.high).scaledToFill()
+            }
+            LinearGradient(colors:[.black.opacity(0.28),.black.opacity(0.82)],startPoint:.top,endPoint:.bottom)
+        }
+        .clipped()
+        .task(id:url){
+            guard let url else{colors=nil;return}
+            let map=await Covers.shared.backdrop(url)
+            guard !Task.isCancelled else{return}
+            withAnimation(.easeInOut(duration:0.25)){colors=map}
         }
     }
 }

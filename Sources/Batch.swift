@@ -4,9 +4,11 @@ struct BatchState {
     var running=false
     var total=0,saved=0,skipped=0
     var failures=[Song]()
+    var unavailable=[Song]()
+    var reasons=[String:String]()
     var current:Song?
     var stopped=false
-    var done:Int {saved+skipped+failures.count}
+    var done:Int {saved+skipped+failures.count+unavailable.count}
 }
 extension Player {
     func pending(_ songs:[Song])->[Song] {
@@ -24,6 +26,9 @@ extension Player {
                 batch.current=nil
                 batch.running=false
                 batchWorker=nil
+                Diagnostics.shared.record(.batchUnavailable,number:batch.unavailable.count)
+                Diagnostics.shared.record(.batchFailed,number:batch.failures.count)
+                Diagnostics.shared.record(.batchSkipped,number:batch.skipped)
                 Diagnostics.shared.record(batch.stopped ? .batchStop:.batchEnd,number:batch.saved)
             }
             for song in queue {
@@ -33,7 +38,7 @@ extension Player {
                 download(song,grouped:true)
                 if let job=transfers[song.id] {await job.value}
                 if stored(song) != nil {batch.saved+=1}
-                else if !Task.isCancelled {batch.failures.append(song)}
+                else if !Task.isCancelled && batch.unavailable.last?.id != song.id {batch.failures.append(song)}
                 batch.current=nil
                 if !Task.isCancelled {try? await Task.sleep(nanoseconds:180_000_000)}
             }
@@ -120,13 +125,31 @@ struct BatchPanel:View {
                     ProgressView(value:min(Double(b.total),Double(b.done)+(p.progressByID[b.current?.id ?? ""] ?? 0)),total:Double(b.total))
                 }
                 Text("Сохранено \(b.saved) · Ошибок \(b.failures.count)"+(b.skipped>0 ? " · Пропущено \(b.skipped)":"")).foregroundStyle(.secondary).font(.footnote)
+                if !b.unavailable.isEmpty {
+                    DisclosureGroup("Недоступно для загрузки (\(b.unavailable.count))"){
+                        ForEach(b.unavailable){song in
+                            VStack(alignment:.leading,spacing:4){
+                                Text(song.title+" — "+song.artist).font(.subheadline)
+                                Text(b.reasons[song.id] ?? "Недоступно").font(.caption).foregroundStyle(.secondary)
+                                if let link=song.link,link.scheme=="https",let host=link.host,host=="soundcloud.com" || host.hasSuffix(".soundcloud.com") {
+                                    Link("Открыть в SoundCloud",destination:link).font(.caption.bold())
+                                }
+                            }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
+                        }
+                    }
+                }
                 if !b.running && !b.failures.isEmpty {
                     DisclosureGroup("Не удалось скачать"){
-                        ForEach(b.failures){s in Text(s.title+" — "+s.artist).font(.caption).lineLimit(2)}
+                        ForEach(b.failures){s in
+                            VStack(alignment:.leading,spacing:4){
+                                Text(s.title+" — "+s.artist).font(.subheadline).lineLimit(2)
+                                Text(b.reasons[s.id] ?? "Загрузка прервана").font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }
                     }
                     Button("Повторить неудачные",systemImage:"arrow.clockwise"){p.startBatch(b.failures)}
-                    ShareLog()
                 }
+                if !b.running && (!b.unavailable.isEmpty || !b.failures.isEmpty) {ShareLog()}
             }.buttonStyle(.borderless)
         }
     }

@@ -9,6 +9,7 @@ struct Song: Codable, Identifiable, Hashable {
     var art:URL? = nil, link:URL? = nil, file:String? = nil
     var seconds:Double = 0
     var author:String? = nil
+    var waveform:URL? = nil
 }
 struct Hit: Identifiable {
     let id:String, title:String, path:String
@@ -17,6 +18,53 @@ struct Hit: Identifiable {
 struct Problem: LocalizedError {
     var errorDescription:String?
     init(_ text:String){errorDescription=text}
+}
+enum StreamIssue:Error,LocalizedError {
+    case absent,preview,blocked,protectedOnly,unsupported,missingURL,badMetadata,originalDisabled,http(Int)
+    var diagnostic:String {
+        switch self {
+        case .absent:return "noStreams"
+        case .preview:return "previewOnly"
+        case .blocked:return "restricted"
+        case .protectedOnly:return "protectedStream"
+        case .unsupported:return "unsupportedFormat"
+        case .missingURL:return "missingURL"
+        case .badMetadata:return "badMetadata"
+        case .originalDisabled:return "originalDisabled"
+        case .http(let code):return "HTTP \(code)"
+        }
+    }
+    var errorDescription:String? {
+        switch self {
+        case .absent:return "SoundCloud не вернул ни одного потока."
+        case .preview:return "Доступен только отрывок трека."
+        case .blocked:return "Для этого трека SoundCloud ограничил доступ."
+        case .protectedOnly:return "Доступен только защищённый поток. Откройте трек в SoundCloud."
+        case .unsupported:return "Нет формата, который поддерживает плеер."
+        case .missingURL:return "SoundCloud не вернул ссылку воспроизведения."
+        case .badMetadata:return "Не удалось прочитать данные трека."
+        case .originalDisabled:return "Скачивание оригинала недоступно."
+        case .http(429):return "SoundCloud временно ограничил запросы. Повторите позже."
+        case .http(let code):return "SoundCloud ответил с кодом \(code)."
+        }
+    }
+    var unavailable:Bool {
+        switch self {
+        case .protectedOnly,.preview,.blocked,.unsupported,.http(404),.http(410):return true
+        default:return false
+        }
+    }
+    static func canRetry(_ error:Error)->Bool {
+        if let network=error as? URLError {
+            return [.timedOut,.networkConnectionLost,.cannotConnectToHost,.dnsLookupFailed].contains(network.code)
+        }
+        guard let issue=error as? StreamIssue else{return false}
+        switch issue {
+        case .http(let status):return [408,500,502,503,504].contains(status)
+        case .missingURL,.badMetadata,.absent:return true
+        default:return false
+        }
+    }
 }
 struct Discovery {
     static func seeds(_ first:Song?, _ recent:[Song], _ likes:[Song], _ heard:Set<String>, _ excluded:Set<String>)->[String] {
@@ -62,7 +110,7 @@ actor Cloud {
         guard code == 200 else {
             Diagnostics.shared.record(.cloud,status:code)
             if code == 401 { client = "" }
-            throw Problem(code == 429 ? "SoundCloud ограничил частоту запросов. Попробуйте позже." : "SoundCloud ответил с кодом \(code).")
+            throw StreamIssue.http(code)
         }
         return body
     }
@@ -107,7 +155,7 @@ actor Cloud {
         guard let id = j["id"] as? NSNumber,let name = j["title"] as? String,
               let user = j["user"] as? JSON, j["kind"] as? String != "playlist",
               !["BLOCK","SNIP"].contains(j["policy"] as? String ?? "") else {return nil}
-        return Song(id:id.stringValue,title:name,artist:user["username"] as? String ?? "SoundCloud",art:image(j) ?? image(user),link:(j["permalink_url"] as? String).flatMap(URL.init(string:)),seconds:(j["duration"] as? Double ?? 0)/1000,author:(user["id"] as? NSNumber)?.stringValue)
+        return Song(id:id.stringValue,title:name,artist:user["username"] as? String ?? "SoundCloud",art:image(j) ?? image(user),link:(j["permalink_url"] as? String).flatMap(URL.init(string:)),seconds:(j["duration"] as? Double ?? 0)/1000,author:(user["id"] as? NSNumber)?.stringValue,waveform:(j["waveform_url"] as? String).flatMap(URL.init(string:)))
     }
     func likesPage(_ path:String) async throws -> ([Song],String?) {
         let args=path.hasPrefix("https://") ? [:] : ["limit":"100","linked_partitioning":"1"]
@@ -157,21 +205,67 @@ actor Cloud {
         if out.isEmpty {append(try await list("search/tracks",query:["indie","house","hip hop","electronic","pop","ambient"].randomElement()))}
         return out
     }
-    func stream(_ id:String,quality:Quality = .automatic) async throws -> Stream {
-        guard let j = try await get("tracks/"+id) as? JSON,let media = j["media"] as? JSON,let all = media["transcodings"] as? [JSON] else {throw Problem("Нет аудиопотока.")}
-        var args=[String:String]()
-        if let auth = j["track_authorization"] as? String {args["track_authorization"]=auth}
+    static func candidates(_ track:JSON,quality:Quality)throws->[JSON] {
+        switch track["policy"] as? String {
+        case "BLOCK":throw StreamIssue.blocked
+        case "SNIP":throw StreamIssue.preview
+        default:break
+        }
+        guard let media=track["media"] as? JSON,let all=media["transcodings"] as? [JSON],!all.isEmpty else{throw StreamIssue.absent}
+        let full=all.filter{$0["snipped"] as? Bool != true}
+        guard !full.isEmpty else{throw StreamIssue.preview}
         func rank(_ item:JSON)->Int {quality.rank(item["preset"] as? String ?? "",item["quality"] as? String ?? "")}
-        for item in all.sorted(by:{rank($0)<rank($1)}) where item["snipped"] as? Bool != true {
-            guard let format=item["format"] as? JSON,let proto=format["protocol"] as? String,["hls","progressive"].contains(proto),
-                  !(format["mime_type"] as? String ?? "").contains("ogg"),let endpoint=item["url"] as? String else {continue}
+        let compatible=full.filter { item in
+            guard let format=item["format"] as? JSON,let proto=format["protocol"] as? String else{return false}
+            let mime=(format["mime_type"] as? String ?? "").lowercased()
+            return ["hls","progressive"].contains(proto) && !mime.contains("ogg") && !mime.contains("opus")
+        }
+        guard !compatible.isEmpty else{
+            if full.allSatisfy({item in
+                guard let format=item["format"] as? JSON,let transport=format["protocol"] as? String else{return false}
+                return transport.hasSuffix("-encrypted-hls")
+            }) {throw StreamIssue.protectedOnly}
+            throw StreamIssue.unsupported
+        }
+        return compatible.sorted{rank($0)<rank($1)}
+    }
+    func stream(_ id:String,quality:Quality = .automatic) async throws -> Stream {
+        do {return try await resolve(id,quality:quality)}
+        catch {
             try Task.checkCancellation()
-            if let obj=try? await get(endpoint,args) as? JSON,let raw=obj["url"] as? String,let url=URL(string:raw),url.scheme=="https" {
+            guard StreamIssue.canRetry(error) else{throw error}
+            Diagnostics.shared.record(.retry,error)
+            try await Task.sleep(nanoseconds:1_300_000_000)
+            return try await resolve(id,quality:quality)
+        }
+    }
+    func waveformURL(_ id:String) async throws -> URL? {
+        let track=try await get("tracks/"+id) as? JSON
+        return (track?["waveform_url"] as? String).flatMap(URL.init(string:))
+    }
+    private func resolve(_ id:String,quality:Quality) async throws -> Stream {
+        guard let track=try await get("tracks/"+id) as? JSON else{throw StreamIssue.badMetadata}
+        return try await resolveTrack(track,quality:quality)
+    }
+    func resolveTrack(_ track:JSON,quality:Quality) async throws -> Stream {
+        var args=[String:String]()
+        if let auth=track["track_authorization"] as? String {args["track_authorization"]=auth}
+        var failure:Error=StreamIssue.missingURL
+        for item in try Self.candidates(track,quality:quality) {
+            guard let format=item["format"] as? JSON,let proto=format["protocol"] as? String,let endpoint=item["url"] as? String else{continue}
+            try Task.checkCancellation()
+            do {
+                guard let obj=try await get(endpoint,args) as? JSON,let raw=obj["url"] as? String,let url=URL(string:raw),url.scheme=="https",url.host != nil else{continue}
                 let preset=item["preset"] as? String ?? proto
                 let label=preset.hasPrefix("abr") ? "Авто · HLS" : preset.uppercased().replacingOccurrences(of:"_",with:" ").replacingOccurrences(of:"K",with:" кбит/с")
                 return Stream(url:url,label:label,hls:proto=="hls")
+            }catch{
+                try Task.checkCancellation()
+                if case StreamIssue.http(429)=error {throw error}
+                if let net=error as? URLError,net.code == .notConnectedToInternet {throw error}
+                failure=error
             }
         }
-        throw Problem("Полная версия недоступна. Откройте трек в SoundCloud.")
+        throw failure
     }
 }

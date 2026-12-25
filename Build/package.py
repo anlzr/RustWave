@@ -25,7 +25,7 @@ for i in range(count):
         assert path.startswith((b'/System/Library/Frameworks/',b'/usr/lib/')),path
     offset+=size
 assert 0x1d not in commands and 0x80000028 in commands and 0x32 in commands
-ipa=P('../RustWave-1.4-unsigned.ipa')
+ipa=P('../RustWave-1.8.1-unsigned.ipa')
 base='Payload/Wave.app/'
 with zipfile.ZipFile(ipa,'w') as archive:
     for name,data in files.items():

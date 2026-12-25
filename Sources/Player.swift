@@ -20,7 +20,7 @@ struct Library: Codable {
     var batchWorker:Task<Void,Never>?
     @Published var transfers=[String:Task<Void,Never>]()
     @Published var pendingLikes=[String:Bool]()
-    var likesRevision=0,accountEpoch=UUID()
+    var likesRevision=0,accountEpoch=UUID(),authAttempt=0
     private var seekID:UUID?
     @Published var lib:Library {
         didSet {
@@ -30,7 +30,7 @@ struct Library: Codable {
     }
     @Published var queue=[Song](); @Published var index=0; var elapsed=0.0; @Published var duration=0.0
     @Published var playing=false; @Published var loading=false; @Published var wave=false; @Published var shuffled=false; @Published var mode=0
-    @Published var finding=false; @Published var message:String?; @Published var end:Date?; @Published var adding:Song?; @Published var expanded=false
+    @Published var finding=false; @Published var message:String?; @Published var end:Date?; @Published var adding:Song?
     var current:Song? {queue.indices.contains(index) ? queue[index] : nil}
     var artwork:MPMediaItemArtwork?
     var coverTask:Task<Void,Never>?
@@ -161,7 +161,7 @@ struct Library: Codable {
                         duration=offline.song.seconds
                     } else {
                         if stored(s) != nil {downloads.removeAll{$0.id==s.id}}
-                        stream=try await Cloud.shared.stream(s.id,quality:quality)
+                        stream=try await availableStream(s.id,quality:quality)
                     }
                     try Task.checkCancellation()
                     streamLabel=stream.label
@@ -230,6 +230,16 @@ struct Library: Codable {
     }
     func pause(){if playing {elapsed=playhead()};if loading {task?.cancel();loading=false;ended=true};audio.pause();node.pause();playing=false;info()}
     func toggle(){if playing || loading {pause()} else {resume()}}
+    func swipe(_ action:PlayerSwipe){
+        switch action {
+        case .previous:
+            if index>0 {index-=1;load()}
+            else if mode==1 && !queue.isEmpty {index=queue.count-1;load()}
+            else {seek(0)}
+        case .next:if index+1<queue.count || wave || mode==1 {next()}
+        case .none:break
+        }
+    }
     func previous(){if elapsed>3 || index==0 {seek(0)} else {index-=1;load()}}
     func next(_ auto:Bool=false){
         if auto && mode==2 {load();return}

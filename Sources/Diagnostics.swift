@@ -5,7 +5,7 @@ final class Diagnostics: @unchecked Sendable {
     enum Event:String {
         case launch, playback, playerItem, seek, stream, account, cloud, likes, cover, importAudio
         case download, saved, cancelled, failed, storage, playlist, header, segment, aac, retry, hls, original
-        case library, batchStart, batchStop, batchEnd
+        case unavailable, batchUnavailable, library, batchStart, batchStop, batchEnd, batchFailed, batchSkipped, profileStream, originalFallback
     }
     static let shared=Diagnostics(defaults:.standard)
     private let lock=NSLock()
@@ -17,6 +17,7 @@ final class Diagnostics: @unchecked Sendable {
         lines=Array((defaults?.stringArray(forKey:key) ?? []).suffix(180))
     }
     static func code(_ error:Error)->String {
+        if let issue=error as? StreamIssue {return issue.diagnostic}
         let ns=error as NSError
         let domains=["NSURLErrorDomain","NSCocoaErrorDomain","NSPOSIXErrorDomain","AVFoundationErrorDomain","NSOSStatusErrorDomain","CoreMediaErrorDomain","kCFErrorDomainCFNetwork"]
         func describe(_ e:NSError)->String {

@@ -24,6 +24,12 @@ extension Cloud {
         guard (200...299).contains(code) else {throw Problem(code==401 ? "SoundCloud отклонил токен. Подключите аккаунт заново." : "Ошибка SoundCloud (\(code)).")}
         return data
     }
+    func profileStream(_ id:String,token:String,quality:Quality) async throws->Stream {
+        guard OfflineStore.valid(id) else {throw StreamIssue.badMetadata}
+        let data=try await account(token,"tracks/"+id,"GET")
+        guard let track=try JSONSerialization.jsonObject(with:data) as? JSON else{throw StreamIssue.badMetadata}
+        return try await resolveTrack(track,quality:quality)
+    }
     func original(_ id:String,token:String) async throws->Original {
         guard OfflineStore.valid(id) else {throw Problem("Неверный номер трека.")}
         let info=try await account(token,"tracks/"+id,"GET")

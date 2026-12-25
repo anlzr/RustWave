@@ -16,47 +16,35 @@ struct Play:View {
         }.accessibilityLabel(p.playing ? "Пауза":"Слушать")
     }
 }
-struct Mini:View {
-    @Environment(\.accessibilityReduceMotion) var reduce
-    @EnvironmentObject var p:Player
-    var body:some View {
-        VStack(spacing:0){
-        if let s=p.current {
-            HStack(spacing:4){
-                Button{p.expanded=true}label:{
-                    HStack{Art(url:s.cover,size:43);VStack(alignment:.leading){Text(s.title).font(.subheadline.bold());Text(s.artist).font(.caption).foregroundStyle(.secondary)}.lineLimit(1).contentTransition(.opacity).animation(.easeInOut(duration:0.22),value:s.id);Spacer()}.contentShape(Rectangle())
-                }
-                Button{p.like(s)}label:{
-                    Image(systemName:p.liked(s) ? "star.fill":"star")
-                        .foregroundStyle(p.liked(s) ? Color.yellow:Color.secondary)
-                        .frame(width:40,height:44).symbolEffect(.bounce,value:p.liked(s))
-                }.accessibilityLabel(p.likeTitle(s))
-                Play(size:21)
-                Button{p.next()}label:{Image(systemName:"forward.fill").font(.title3).frame(width:44,height:44)}
-            }.buttonStyle(.plain).padding(8).background(.regularMaterial,in:RoundedRectangle(cornerRadius:20)).shadow(color:.black.opacity(0.12),radius:9,y:2).padding(.horizontal,10).padding(.vertical,4)
-            .transition(reduce ? .opacity:.move(edge:.bottom).combined(with:.opacity))
-        }
-        }.animation(reduce ? nil:.smooth(duration:0.33),value:p.current != nil)
-    }
+enum PlayerLayout {
+    static func side(_ size:CGSize)->CGFloat {max(144,min(size.width-48,size.height-392))}
 }
 struct Now:View {
+    @EnvironmentObject private var interaction:PlayerInteraction
     @EnvironmentObject var p:Player
-    @LocalState var showQueue=false
+    @Binding var panel:PlayerPanel
+    @Binding var focused:Bool
+    @Environment(\.accessibilityReduceMotion) var reduce
+    var showQueue:Bool {panel == .queue}
+    var showLyrics:Bool {panel == .lyrics}
+    private func toggle(_ choice:PlayerPanel){
+        withAnimation(reduce ? nil:.smooth(duration:0.35)){panel = panel == choice ? .cover:choice}
+    }
+    let motion:PlayerMotion
     @LocalState var equalizer=false
     var body:some View {
         if let s=p.current {
             GeometryReader{geo in
-                let side=max(145,min(geo.size.width-60,geo.size.height*0.46))
-                ZStack{
-                    Color.indigo
-                    CoverPhoto(url:s.cover).frame(width:geo.size.width,height:geo.size.height).clipped().blur(radius:55)
-                    LinearGradient(colors:[.black.opacity(0.28),.black.opacity(0.82)],startPoint:.top,endPoint:.bottom)
-                }.ignoresSafeArea()
+                let side=PlayerLayout.side(geo.size)
                 ScrollView(showsIndicators:false){
-                    VStack(spacing:16){
+                    VStack(spacing:10){
                         HStack{
-                            Button{p.expanded=false}label:{Image(systemName:"chevron.down")}
-                            Spacer();Text(p.wave ? "МОЯ ВОЛНА":"СЕЙЧАС ИГРАЕТ").font(.caption.bold()).tracking(1);Spacer()
+                            Button{interaction.expanded=false}label:{Image(systemName:"chevron.down").frame(width:44,height:44)}.accessibilityLabel("Свернуть плеер")
+                            if panel != .cover {Art(url:s.cover,size:38)}
+                            Spacer()
+                            Text(showLyrics ? "ТЕКСТ ПЕСНИ":showQueue ? "ОЧЕРЕДЬ  ·  \(p.index+1)/\(p.queue.count)":p.wave ? "МОЯ ВОЛНА":"СЕЙЧАС ИГРАЕТ")
+                                .font(.caption.bold()).tracking(1).lineLimit(1)
+                            Spacer()
                             Menu{
                                 Button("В плейлист",systemImage:"plus"){p.adding=s}
                                 if s.file != nil {Button("Эквалайзер",systemImage:"slider.horizontal.3"){equalizer=true}}
@@ -65,26 +53,29 @@ struct Now:View {
                                     Button("Скрыть из волны",systemImage:"minus.circle"){p.lib.hidden.insert(s.id);p.next()}
                                 }
                                 if let link=s.link {ShareLink(item:link)}
-                            }label:{Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title2)}
-                        }
-                        Spacer(minLength:4)
+                            }label:{Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title2).frame(width:44,height:44)}
+                        }.modifier(PlayerTouch(motion:motion))
+                        Spacer(minLength:2)
                         Group {
-                        if showQueue {
-                            ScrollView{
-                                LazyVStack{ForEach(Array(p.queue.enumerated()),id:\.offset){i,item in
-                                    Button{p.index=i;p.load()}label:{TrackLine(song:item).opacity(p.index==i ? 1:0.68)}
-                                }}
-                            }.frame(height:side)
-                        }else{
-                            Art(url:s.cover,size:side).id(s.id).transition(.opacity).shadow(color:.black.opacity(0.33),radius:18,y:12).scaleEffect(p.playing ? 1:0.87).animation(.spring(duration:0.35),value:p.playing)
-                        }
-                        }.animation(.easeInOut(duration:0.28),value:s.id)
+                            switch panel {
+                            case .lyrics:LyricsPanel(song:s).id(s.id)
+                            case .queue:QueuePanel()
+                            case .cover:
+                                ZStack {
+                                    PlayerArtwork(motion:motion,url:s.cover,small:false)
+                                        .allowsHitTesting(false)
+                                }.frame(width:side,height:side)
+                                    .modifier(PlayerTouch(motion:motion))
+                                    .accessibilityHidden(true)
+                            }
+                        }.frame(height:side).id(panel)
+                        .transition(reduce ? .opacity:.opacity.combined(with:.offset(y:12)))
                         Spacer(minLength:6)
                         HStack{
                             VStack(alignment:.leading,spacing:4){Text(s.title).font(.title2.bold());Text(s.artist).font(.title3).opacity(0.7)}.lineLimit(1).contentTransition(.opacity).animation(.smooth(duration:0.25),value:s.id)
                             Spacer()
                             DownloadButton(song:s)
-                            Button{p.like(s)}label:{Image(systemName:p.liked(s) ? "star.fill":"star").font(.title3.bold()).foregroundStyle(p.liked(s) ? Color.yellow : Color.white).frame(width:44,height:44).background(.white.opacity(0.15),in:Circle()).symbolEffect(.bounce,value:p.liked(s))}.accessibilityLabel(p.likeTitle(s))
+                            Transport(part:.star,large:true,song:s)
                         }
                         VStack(spacing:2){
                             if p.streamLabel=="Офлайн" {Label("Офлайн",systemImage:"checkmark.circle.fill").font(.caption.bold())}
@@ -94,13 +85,13 @@ struct Now:View {
                                         .font(.caption.bold()).padding(.horizontal,12).padding(.vertical,6).background(.white.opacity(0.16),in:Capsule())
                                 }
                             }
-                            Scrubber().id(s.id)
+                            Scrubber(focused:$focused,visible:interaction.expanded).id(s.id)
                         }
                         HStack{
                             Button{p.shuffle()}label:{Image(systemName:"shuffle").opacity(p.shuffled ? 1:0.45)}
-                            Spacer();Button{p.previous()}label:{Image(systemName:"backward.fill").font(.title)}
-                            Spacer();Play(size:44);Spacer()
-                            Button{p.next()}label:{Image(systemName:"forward.fill").font(.title)};Spacer()
+                            Spacer();Button{PlayerHaptics.shared.button();p.previous()}label:{Image(systemName:"backward.fill").font(.title)}
+                            Spacer();Transport(part:.play,large:true,song:s);Spacer()
+                            Transport(part:.next,large:true,song:s);Spacer()
                             Button{p.mode=(p.mode+1)%3}label:{Image(systemName:p.mode==2 ? "repeat.1":"repeat").opacity(p.mode==0 ? 0.45:1)}
                         }.padding(.vertical,4)
                         HStack {
@@ -108,14 +99,19 @@ struct Now:View {
                                 ForEach([5,15,30,45,60],id:\.self){m in Button("\(m) мин"){p.end=Date().addingTimeInterval(Double(m*60))}}
                                 if p.end != nil {Button("Выключить таймер"){p.end=nil}}
                             }label:{if let end=p.end {Text(end,style:.timer).font(.caption)}else{Image(systemName:"moon.zzz.fill").symbolRenderingMode(.hierarchical)}}
+                            Spacer()
+                            Button{toggle(.lyrics)}label:{
+                                Image(systemName:showLyrics ? "quote.bubble.fill":"quote.bubble").frame(width:44,height:44)
+                                    .background(.white.opacity(showLyrics ? 0.18:0),in:Circle())
+                            }.accessibilityLabel(showLyrics ? "Скрыть текст":"Текст песни")
                             Spacer();Route().frame(width:44,height:44);Spacer()
-                            Button{withAnimation(.smooth(duration:0.32)){showQueue.toggle()}}label:{Image(systemName:showQueue ? "list.bullet.circle.fill":"list.bullet")}
+                            Button{toggle(.queue)}label:{Image(systemName:showQueue ? "list.bullet.circle.fill":"list.bullet").frame(width:44,height:44).background(.white.opacity(showQueue ? 0.18:0),in:Circle())}.accessibilityLabel(showQueue ? "Скрыть очередь":"Очередь")
                         }.font(.title2).padding(.horizontal,24)
-                    }.padding(.horizontal,28).padding(.vertical,24).frame(minHeight:geo.size.height)
-                }
-            }.foregroundStyle(.white).tint(.white).preferredColorScheme(.dark)
-            .overlay(alignment:.top){DownloadNote()}
-            .sheet(item:$p.adding){Add(song:$0)}.sheet(isPresented:$equalizer){NavigationStack{Equalizer()}}.modifier(Notice())
+                    }.padding(.horizontal,24).padding(.vertical,10).frame(minHeight:geo.size.height)
+                }.scrollBounceBehavior(.basedOnSize)
+            }.foregroundStyle(.white).tint(.white).environment(\.colorScheme,.dark)
+            .accessibilityAction(.escape){interaction.expanded=false}
+            .sheet(isPresented:$equalizer){NavigationStack{Equalizer()}}
         }
     }
 }
@@ -141,7 +137,7 @@ struct Reels:View {
                                 HStack(spacing:42){
                                     Button{p.lib.hidden.insert(s.id);if let i=items.firstIndex(of:s),i+1<items.count{withAnimation{position=items[i+1].id}}}label:{Image(systemName:"minus.circle")}
                                     Play(size:36)
-                                    Button{p.like(s)}label:{Image(systemName:p.liked(s) ? "star.fill":"star")}.accessibilityLabel(p.likeTitle(s))
+                                    Button{p.tapLike(s)}label:{Image(systemName:p.liked(s) ? "star.fill":"star")}.accessibilityLabel(p.likeTitle(s))
                                 }.font(.title)
                             }.padding()
                         }.frame(width:g.size.width,height:g.size.height).clipped().id(s.id)

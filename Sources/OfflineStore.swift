@@ -121,7 +121,7 @@ struct Original {
     let ext:String
     static func permitted(_ metadata:JSON)throws {
         guard metadata["downloadable"] as? Bool==true,metadata["has_downloads_left"] as? Bool != false else {
-            throw Problem("SoundCloud не разрешает скачать этот трек или исчерпан лимит загрузок.")
+            throw StreamIssue.originalDisabled
         }
     }
     static func resolve(_ data:Data,metadata:JSON)throws->Original {

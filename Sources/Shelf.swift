@@ -1,6 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 struct Shelf:View {
+    @Environment(\.librarySizing) var sizing
+    @ScaledMetric(relativeTo:.body) private var menuSize:CGFloat=17
+    @LocalState private var scaling=false
+    @AppStorage(PlayerHaptics.key) private var haptics=true
     @EnvironmentObject var p:Player
     @LocalState var importing=false
     @LocalState var create=false
@@ -8,6 +12,16 @@ struct Shelf:View {
     var body:some View {
         List {
             NavigationLink{Account()}label:{Label(p.lib.name.isEmpty ? "Подключить SoundCloud":p.lib.name,systemImage:"person.circle")}
+            Button{scaling=true}label:{
+                HStack{
+                    Label("Масштаб медиатеки",systemImage:"textformat.size")
+                    Spacer()
+                    Text("\(Int(sizing.percent)) %").foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Toggle(isOn:$haptics){
+                Label("Тактильный отклик",systemImage:"hand.tap")
+            }
             Section {
                 BatchButton()
                 BatchPanel()
@@ -46,6 +60,9 @@ struct Shelf:View {
             NavigationLink{LogView()}label:{Label("Лог ошибок",systemImage:"doc.text.magnifyingglass")}
             Link("RustSound · GPL v3",destination:URL(string:"https://github.com/xqeiks1337/rustsound")!)
         }.navigationTitle("Медиатека")
+        .font(.system(size:menuSize*sizing.factor))
+        .environment(\.defaultMinListRowHeight,max(44,44*sizing.factor))
+        .fullScreenCover(isPresented:$scaling){LibraryScaleSettings(value:sizing.percent)}
         .fileImporter(isPresented:$importing,allowedContentTypes:[.audio],allowsMultipleSelection:true){result in
             do{p.importFiles(try result.get())}catch{p.message=error.localizedDescription}
         }.alert("Новый плейлист",isPresented:$create){TextField("Название",text:$title);Button("Создать"){p.lib.lists[title]=[];title=""}.disabled(title.isEmpty || p.lib.lists[title] != nil);Button("Отмена",role:.cancel){}}
@@ -63,10 +80,10 @@ struct CollectionView:View {
             if playlist {
                 if !tracks.isEmpty {BatchButton(tracks:tracks,title:"Скачать плейлист")}
                 BatchPanel()
-                ForEach(Array(tracks.enumerated()),id:\.offset){i,s in Button{p.start(tracks,i)}label:{TrackLine(song:s)}.buttonStyle(.plain).contextMenu{Actions(s:s)}}
+                ForEach(Array(tracks.enumerated()),id:\.offset){i,s in Button{p.start(tracks,i)}label:{TrackLine(song:s)}.buttonStyle(.plain).contextMenu{Actions(s:s)}.compactTrackInsets()}
                 .onDelete{p.lib.lists[title]?.remove(atOffsets:$0)}.onMove{p.lib.lists[title]?.move(fromOffsets:$0,toOffset:$1)}
             }else {Rows(items:tracks)}
-        }.listStyle(.plain).navigationTitle(title).toolbar{if playlist {EditButton()}}
+        }.listStyle(.plain).navigationBarTitleDisplayMode(.inline).navigationTitle(title).toolbar{if playlist {EditButton()}}
     }
 }
 struct Add:View {
@@ -79,7 +96,7 @@ struct Add:View {
                 TextField("Новый плейлист",text:$name)
                 Button("Создать и добавить"){p.lib.lists[name]=[song];p.adding=nil}.disabled(name.isEmpty || p.lib.lists[name] != nil)
                 ForEach(p.lib.lists.keys.sorted(),id:\.self){key in
-                    Button(key){p.lib.lists[key]?.append(song);p.adding=nil}.disabled(p.lib.lists[key]?.contains(song)==true)
+                    Button(key){p.lib.lists[key]?.append(song);p.adding=nil}.disabled(p.lib.lists[key]?.contains(where:{$0.id==song.id})==true)
                 }
             }.navigationTitle("В плейлист").toolbar{Button("Готово"){p.adding=nil}}
         }.presentationDetents([.medium,.large])
@@ -90,6 +107,7 @@ struct Account:View {
     @LocalState var value=""
     @LocalState var busy=false
     @LocalState var status=""
+    @LocalState var browser=false
     var body:some View {
         Form {
             if !p.lib.profile.isEmpty {
@@ -103,18 +121,22 @@ struct Account:View {
                 }
             }
             Section {
+                Button{browser=true}label:{Label(p.lib.profile.isEmpty ? "Войти в SoundCloud":"Войти заново",systemImage:"person.crop.circle.badge.plus")}
+                Text("Откроется страница SoundCloud. Войдите на ней. Для входа через Google появится отдельное всплывающее окно. Когда появится Ваша лента, окна закроются сами, а профиль подключится.")
+            } header:{Text("Вход в SoundCloud")} footer:{Text("Страница открывается внутри RustWave. Пароль не сохраняется в приложении. Для Google должно открыться отдельное окно подтверждения.")}
+            Section {
                 SecureField("OAuth-токен",text:$value).autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive()
                 Button("Подключить"){login(value);value=""}.disabled(value.isEmpty || busy)
                 if busy {ProgressView()}
                 if !status.isEmpty {Text(status)}
-            }header:{Text("Вход в SoundCloud")}footer:{Text("Вставьте свой токен один раз. Он отправляется только SoundCloud и сохраняется в связке ключей этого iPhone. Когда срок действия закончится, понадобится новый токен.")}
-            Link("Войти или зарегистрироваться на сайте",destination:URL(string:"https://soundcloud.com/signin")!)
-            Text("Регистрация на сайте не подключает приложение автоматически. Для поиска и прослушивания публичной музыки вход не нужен.").font(.footnote).foregroundStyle(.secondary)
+            }header:{Text("Вход вручную")}footer:{Text("Запасной способ, если обычный вход не сработал. Вставьте свой OAuth-токен один раз. Он отправляется только SoundCloud и сохраняется в связке ключей этого iPhone. Когда срок действия закончится, понадобится новый токен.")}
+            Text("Для поиска и прослушивания публичной музыки вход не нужен.").font(.footnote).foregroundStyle(.secondary)
         }.navigationTitle("Аккаунт")
+        .fullScreenCover(isPresented:$browser){SoundCloudLogin(onToken:{token in browser=false;p.acceptWebToken(token)},onCancel:{browser=false})}
     }
     func login(_ token:String?){
         busy=true;status=""
-        Task{defer{busy=false};do{try await p.connect(token);status="Профиль обновлён"}catch{status=error.localizedDescription}}
+        Task{defer{busy=false};do{let connected=try await p.connect(token);if connected {status="Профиль обновлён"}}catch{status=error.localizedDescription}}
     }
 }
 struct Equalizer:View {
@@ -158,7 +180,7 @@ struct LikesLibrary:View {
                 Rows(items:p.lib.cloudLikes)
             } else if busy {ProgressView()}
             else {Text("Здесь появятся треки, которым вы поставили лайк в SoundCloud.").foregroundStyle(.secondary)}
-        }.listStyle(.plain).navigationTitle("Лайки").refreshable{await refresh()}
+        }.listStyle(.plain).navigationBarTitleDisplayMode(.inline).navigationTitle("Лайки").refreshable{await refresh()}
         .task{if p.lib.cloudLikes.isEmpty {await refresh()}}
     }
 }

@@ -75,6 +75,26 @@ extension Player {
         }
     }
     func stored(_ song:Song)->OfflineTrack? {downloads.first{$0.id==song.id}}
+    func availableStream(_ id:String,quality:Quality) async throws->Stream {
+        do {return try await Cloud.shared.stream(id,quality:quality)}
+        catch {
+            try Task.checkCancellation()
+            guard let issue=error as? StreamIssue else{throw error}
+            switch issue {
+            case .absent,.preview,.blocked,.protectedOnly,.unsupported,.http(403),.missingURL:break
+            default:throw issue
+            }
+            guard !lib.profile.isEmpty,let token=Vault.read() else{throw issue}
+            Diagnostics.shared.record(.profileStream,issue)
+            do {return try await Cloud.shared.profileStream(id,token:token,quality:quality)}
+            catch {
+                try Task.checkCancellation()
+                Diagnostics.shared.record(.profileStream,error)
+                if let profileIssue=error as? StreamIssue {throw profileIssue}
+                throw issue
+            }
+        }
+    }
     func download(_ song:Song,grouped:Bool=false) {
         guard song.file==nil,stored(song)==nil,transfers[song.id]==nil else{return}
         let selection=quality
@@ -91,7 +111,7 @@ extension Player {
                         source=existing
                         hls=onlineHLS
                     }else{
-                        let stream=try await Cloud.shared.stream(song.id,quality:selection)
+                        let stream=try await availableStream(song.id,quality:selection)
                         source=AVURLAsset(url:stream.url)
                         hls=stream.hls
                     }
@@ -103,24 +123,36 @@ extension Player {
                 }catch{
                     try Task.checkCancellation()
                     Diagnostics.shared.record(.stream,error)
-                    let reason=Self.report(error)
-                    guard !lib.profile.isEmpty,let token=Vault.read(),
-                          let original=try? await Cloud.shared.original(song.id,token:token) else {
-                        throw Problem("Не удалось сохранить поток. "+reason)
+                    let primary=error
+                    if case StreamIssue.http(429)=primary {throw primary}
+                    guard !lib.profile.isEmpty,let token=Vault.read() else{throw primary}
+                    let original:Original
+                    do {original=try await Cloud.shared.original(song.id,token:token)}
+                    catch {
+                        try Task.checkCancellation()
+                        Diagnostics.shared.record(.originalFallback,error)
+                        throw primary
                     }
                     Diagnostics.shared.record(.original)
                     item=try await DownloadService.shared.save(song,original:original)
                 }
                 Diagnostics.shared.record(.saved)
                 downloads.insert(item,at:0)
+                // System HLS packages may be playable but cannot always be decoded for analysis.
+                if item.package != nil {
+                    Task(priority:.utility){_ = await Waveform.shared.load(song,offline:item)}
+                }
                 if current?.id==song.id {updateCover(song)}
                 if song.art != nil && !FileManager.default.fileExists(atPath:OfflineStore.shared.cover(song.id).path) {
                     Diagnostics.shared.record(.cover)
                     if !grouped {downloadNote="Трек сохранён. Обложку не удалось загрузить. При следующем запуске RustWave повторит попытку."}
                 }
             }catch{if !Task.isCancelled {
-                Diagnostics.shared.record(.failed,error,number:Int((progressByID[song.id] ?? 0)*100))
-                if !grouped {downloadNote=Self.report(error)}
+                let unavailable=(error as? StreamIssue)?.unavailable==true
+                Diagnostics.shared.record(unavailable ? .unavailable:.failed,error,number:Int((progressByID[song.id] ?? 0)*100))
+                if grouped && unavailable {batch.unavailable.append(song)}
+                if grouped {batch.reasons[song.id]=Self.report(error)}
+                else {downloadNote=Self.report(error)}
             }}
         }
     }
@@ -144,7 +176,7 @@ extension Player {
         }
         // A live player's signed URL may expire. Resolve a fresh fixed-quality rendition.
         do {
-            let fresh=try await Cloud.shared.stream(song.id,quality:selection == .automatic ? .best:selection)
+            let fresh=try await availableStream(song.id,quality:selection == .automatic ? .best:selection)
             if fresh.hls && fresh.url != source.url {
                 return try await DownloadService.shared.saveStream(song,url:fresh.url,progress:update)
             }
@@ -178,6 +210,7 @@ extension Player {
 struct DownloadButton:View {
     @EnvironmentObject var p:Player
     let song:Song
+    var iconScale:CGFloat=1
     @LocalState private var confirm=false
     var body:some View {
         if song.file==nil {
@@ -202,7 +235,7 @@ struct DownloadButton:View {
                 }else {
                     Button{p.download(song)}label:{Image(systemName:"arrow.down.circle")}.accessibilityLabel("Загрузить с обложкой")
                 }
-            }.font(.title2).buttonStyle(.borderless).frame(width:36,height:44)
+            }.font(.system(size:19*iconScale)).buttonStyle(.borderless).frame(width:36,height:44)
         }
     }
 }
@@ -220,7 +253,7 @@ struct DownloadLibrary:View {
                 Text("Треков: \(songs.count)  ·  "+ByteCountFormatter.string(fromByteCount:p.downloads.reduce(0){$0+$1.bytes},countStyle:.file)).font(.footnote).foregroundStyle(.secondary)
                 Rows(items:songs)
             }
-        }.navigationTitle("Загрузки").listStyle(.plain)
+        }.navigationTitle("Загрузки").listStyle(.plain).navigationBarTitleDisplayMode(.inline)
     }
 }
 

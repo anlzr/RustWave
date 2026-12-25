@@ -2,8 +2,22 @@ import SwiftUI
 import UniformTypeIdentifiers
 @main struct RustWave: App {
     @StateObject var p=Player()
+    @LocalState private var interaction=PlayerInteraction()
+    @AppStorage(LibrarySizing.key) var libraryScale=100.0
     var body: some Scene {
-        WindowGroup { Root().environmentObject(p).tint(.pink) }
+        WindowGroup { Root().environmentObject(p).environmentObject(interaction).environment(\.librarySizing,LibrarySizing(libraryScale)).tint(.pink).onOpenURL{p.receiveAuthLink($0)} }
+    }
+}
+private struct LibraryInteraction:ViewModifier {
+    @EnvironmentObject private var interaction:PlayerInteraction
+    func body(content:Content)->some View {
+        content.allowsHitTesting(!interaction.expanded)
+            .accessibilityHidden(interaction.expanded)
+            .onChange(of:interaction.expanded){
+                if interaction.expanded {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+                }
+            }
     }
 }
 struct Root:View {
@@ -11,14 +25,15 @@ struct Root:View {
     @LocalState var tab=0
     var body:some View {
         TabView(selection:$tab){
-            NavigationStack{Home()}.safeAreaInset(edge:.bottom,spacing:0){Mini()}.tabItem{Label("Главная",systemImage:"house.fill")}.tag(0)
-            NavigationStack{Shelf()}.safeAreaInset(edge:.bottom,spacing:0){Mini()}.tabItem{Label("Медиатека",systemImage:"music.note.list")}.tag(1)
-            NavigationStack{Search()}.safeAreaInset(edge:.bottom,spacing:0){Mini()}.tabItem{Label("Поиск",systemImage:"magnifyingglass")}.tag(2)
+            NavigationStack{Home()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:0)}.tabItem{Label("Главная",systemImage:"house.fill")}.tag(0)
+            NavigationStack{Shelf()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:1)}.tabItem{Label("Медиатека",systemImage:"music.note.list")}.tag(1)
+            NavigationStack{Search()}.safeAreaInset(edge:.bottom,spacing:0){DockSpace(tab:2)}.tabItem{Label("Поиск",systemImage:"magnifyingglass")}.tag(2)
         }
-        .overlay(alignment:.top){if !p.expanded {DownloadNote()}}
-        .sheet(isPresented:$p.expanded){Now().presentationDragIndicator(.visible).interactiveDismissDisabled(!p.transfers.isEmpty)}
-        .sheet(item:Binding(get:{p.expanded ? nil : p.adding},set:{p.adding=$0})){s in Add(song:s)}
-        .modifier(Notice(root:true))
+        .modifier(LibraryInteraction())
+        .overlayPreferenceValue(PlayerDock.self){bounds in PlayerStage(dock:bounds[tab])}
+        .overlay(alignment:.top){DownloadNote()}
+        .sheet(item:$p.adding){s in Add(song:s)}
+        .modifier(Notice())
         .task{
             do{try await p.connect()}
             catch let error as URLError where [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.timedOut].contains(error.code) {
@@ -28,10 +43,9 @@ struct Root:View {
     }
 }
 struct Notice:ViewModifier {
-    var root=false
     @EnvironmentObject var p:Player
     func body(content:Content)->some View {
-        content.alert("RustWave",isPresented:Binding(get:{p.message != nil && (!root || !p.expanded)},set:{if !$0 && (!root || !p.expanded) {p.message=nil}})){Button("ОК"){p.message=nil}} message:{Text(p.message ?? "")}
+        content.alert("RustWave",isPresented:Binding(get:{p.message != nil},set:{if !$0 {p.message=nil}})){Button("ОК"){p.message=nil}} message:{Text(p.message ?? "")}
     }
 }
 struct Art:View {
@@ -46,20 +60,26 @@ struct Art:View {
     }
 }
 struct TrackLine:View {
+    @Environment(\.librarySizing) var sizing
+    @ScaledMetric(relativeTo:.body) private var titleSize:CGFloat=16
+    @ScaledMetric(relativeTo:.footnote) private var artistSize:CGFloat=13
     let song:Song
     var body:some View {
-        HStack(spacing:12){
-            Art(url:song.cover,size:50)
-            VStack(alignment:.leading,spacing:4){Text(song.title).font(.body.weight(.medium));Text(song.artist).font(.subheadline).foregroundStyle(.secondary)}.lineLimit(1)
+        HStack(spacing:10*sizing.factor){
+            Art(url:song.cover,size:sizing.art)
+            VStack(alignment:.leading,spacing:2*sizing.factor){
+                Text(song.title).font(.system(size:titleSize*sizing.factor,weight:.medium))
+                Text(song.artist).font(.system(size:artistSize*sizing.factor)).foregroundStyle(.secondary)
+            }.lineLimit(1)
             Spacer()
-        }.contentShape(Rectangle())
+        }.frame(minHeight:44).contentShape(Rectangle())
     }
 }
 struct Actions:View {
     @EnvironmentObject var p:Player
     let s:Song
     var body:some View {
-        Button(p.likeTitle(s),systemImage:"star"){p.like(s)}.disabled(p.pendingLikes[s.id] != nil)
+        Button(p.likeTitle(s),systemImage:"star"){p.tapLike(s)}.disabled(p.pendingLikes[s.id] != nil)
         if s.file==nil {
             Button(p.saved(s) ? "Убрать из избранного на iPhone":"В избранное на iPhone",systemImage:"bookmark"){p.saveLocal(s)}
         }
@@ -78,26 +98,45 @@ struct Actions:View {
 }
 struct Rows:View {
     @EnvironmentObject var p:Player
+    @Environment(\.librarySizing) var sizing
     let items:[Song]
+    var preview=false
     var body:some View {
-        ForEach(Array(items.enumerated()),id:\.offset){i,s in
-            HStack {
-                Button{p.start(items,i)}label:{TrackLine(song:s)}.buttonStyle(.plain)
-                if p.current?.id==s.id {Image(systemName:"waveform").foregroundStyle(.pink)}
-                DownloadButton(song:s)
-                Menu{Actions(s:s)}label:{Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical).font(.title2).frame(width:34,height:44)}.buttonStyle(.borderless)
-            }.contextMenu{Actions(s:s)}
+        ForEach(items.indices,id:\.self){i in
+            let s=items[i]
+            HStack(spacing:3) {
+                if preview {TrackLine(song:s)}
+                else {Button{p.start(items,i)}label:{TrackLine(song:s)}.buttonStyle(.plain)}
+                if p.current?.id==s.id {Image(systemName:"waveform").font(.caption).foregroundStyle(.pink)}
+                if preview {
+                    if s.file==nil {
+                        let stored=p.stored(s) != nil
+                        Image(systemName:stored ? "checkmark.circle.fill":"arrow.down.circle")
+                            .foregroundStyle(stored ? Color.green:Color.pink)
+                            .font(.system(size:19*sizing.factor)).frame(width:36,height:44)
+                    }
+                    Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical)
+                        .font(.system(size:18*sizing.factor)).foregroundStyle(.pink).frame(width:36,height:44)
+                }else{
+                    DownloadButton(song:s,iconScale:sizing.factor)
+                    Menu{Actions(s:s)}label:{
+                        Image(systemName:"ellipsis.circle.fill").symbolRenderingMode(.hierarchical)
+                            .font(.system(size:18*sizing.factor)).frame(width:36,height:44)
+                    }.buttonStyle(.borderless)
+                }
+            }.contextMenu{if !preview {Actions(s:s)}}.compactTrackInsets()
         }
     }
 }
 struct Banner:View {
+    @EnvironmentObject private var interaction:PlayerInteraction
     @EnvironmentObject var p:Player
     @Environment(\.accessibilityReduceMotion) var reduce
     var body:some View {
-        Button{if p.wave && p.playing {p.expanded=true}else if !p.finding {p.radio()}}label:{
+        Button{if p.wave && p.playing {interaction.expanded=true}else if !p.finding {p.radio()}}label:{
             ZStack(alignment:.bottomLeading){
                 LinearGradient(colors:[Color(red:0.21,green:0.04,blue:0.34),.purple,.pink,.orange],startPoint:.bottomLeading,endPoint:.topTrailing)
-                TimelineView(.animation(minimumInterval:1/25,paused:reduce)){ t in
+                TimelineView(.animation(minimumInterval:1/25,paused:reduce || interaction.expanded || interaction.tracking)){ t in
                     Canvas {ctx,size in
                         let phase=t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:20)*0.94
                         for i in 0..<38 {
@@ -123,36 +162,55 @@ struct Banner:View {
     }
 }
 struct Home:View {
+    @Environment(\.librarySizing) var sizing
     @EnvironmentObject var p:Player
     @LocalState var picks=[Song]()
     @LocalState var error=""
     @LocalState var reels=false
+    @LocalState var source=MixSource.suggested
+    @LocalState var fetching=true
+    private var tracks:[Song] {
+        switch source {
+        case .suggested:return picks.filter{!p.lib.hidden.contains($0.id)}
+        case .likes:return p.lib.cloudLikes
+        case .favorites:return p.lib.favorites
+        case .local:return p.downloads.map(\.song)+p.lib.files
+        }
+    }
     func refresh() async {
+        fetching=true
+        defer{fetching=false}
         do {picks=try await Cloud.shared.wave(Discovery.seeds(nil,p.lib.recent,p.lib.favorites+p.lib.cloudLikes,p.lib.heard,p.lib.hidden),excluding:p.lib.hidden);error=""}
         catch {self.error=error.localizedDescription}
     }
     var body:some View {
         ScrollView{
-            LazyVStack(alignment:.leading,spacing:14){
+            LazyVStack(alignment:.leading,spacing:10){
                 Banner()
-                Button{reels=true}label:{Label("Рилсы",systemImage:"rectangle.stack.fill").font(.headline).frame(maxWidth:.infinity).padding(.vertical,7)}.buttonStyle(.bordered).disabled(picks.isEmpty)
+                Button{reels=true}label:{Label("Рилсы",systemImage:"rectangle.stack.fill").font(.headline).frame(maxWidth:.infinity).padding(.vertical,7)}.buttonStyle(.bordered).disabled(!picks.contains{!p.lib.hidden.contains($0.id)})
                 if !p.lib.recent.isEmpty {
-                    Text("Недавно слушали").font(.title2.bold())
-                    ScrollView(.horizontal,showsIndicators:false){
-                        HStack(alignment:.top,spacing:14){
-                            ForEach(p.lib.recent.prefix(12)){s in
-                                Button{p.start([s])}label:{
-                                    VStack(alignment:.leading,spacing:5){Art(url:s.cover,size:144);Text(s.title);Text(s.artist).foregroundStyle(.secondary)}.font(.subheadline).lineLimit(1).frame(width:144,alignment:.leading)
-                                }.buttonStyle(.plain).contextMenu{Actions(s:s)}
-                            }
-                        }
-                    }
+                    Text("Недавно слушали").font(.title3.bold())
+                    HistoryCarousel()
                 }
-                Text("Для вас").font(.title2.bold())
-                if picks.isEmpty {if error.isEmpty {ProgressView().frame(maxWidth:.infinity)}else{Text(error);Button("Повторить"){Task{await refresh()}}}}
-                Rows(items:picks.filter{!p.lib.hidden.contains($0.id)})
+                MixPicker(source:$source)
+                let items=tracks
+                if items.isEmpty {
+                    if source == .suggested && fetching {
+                        PulseLabel(title:"Подбираем треки…").frame(maxWidth:.infinity)
+                    }else if source == .suggested && !error.isEmpty {
+                        Text(error);Button("Повторить"){Task{await refresh()}}
+                    }else{Text(source.empty).font(.subheadline).foregroundStyle(.secondary)}
+                }else{
+                    LazyVStack(spacing:2*sizing.inset){Rows(items:items)}.id(source).transition(.opacity)
+                }
             }.padding(.horizontal).padding(.bottom)
-        }.navigationTitle("Главная").refreshable{await refresh()}.task{if picks.isEmpty {await refresh()}}
+        }
+        .background(LinearGradient(colors:[source.tint.opacity(0.13),.clear],startPoint:.topLeading,endPoint:.bottom).ignoresSafeArea())
+        .navigationTitle("Главная").refreshable{
+            if source == .likes && !p.lib.profile.isEmpty {
+                do{try await p.syncLikes()}catch{p.message=error.localizedDescription}
+            }else if source == .suggested {await refresh()}
+        }.task{if picks.isEmpty {await refresh()}}
         .toolbar{NavigationLink{Account()}label:{Image(systemName:"person.crop.circle").font(.title2)}}
         .fullScreenCover(isPresented:$reels){Reels(items:picks.filter{!p.lib.hidden.contains($0.id)})}
     }
@@ -170,6 +228,8 @@ struct Search:View {
     }
 }
 struct Catalog:View {
+    @Environment(\.librarySizing) var sizing
+    @ScaledMetric(relativeTo:.body) private var hitSize:CGFloat=16
     @EnvironmentObject var p:Player
     var title:String
     var path:String
@@ -190,21 +250,21 @@ struct Catalog:View {
             if path.hasPrefix("users/") && path.hasSuffix("/tracks") {
                 NavigationLink("Плейлисты"){Catalog(title:"Плейлисты",path:String(path.dropLast(6))+"playlists",hits:true)}
             }
-            if songs.isEmpty && results.isEmpty {Text(footer).foregroundStyle(.secondary)}
+            if songs.isEmpty && results.isEmpty {if footer=="Загрузка…" {PulseLabel(title:footer)} else {Text(footer).foregroundStyle(.secondary)}}
             ForEach(results){hit in
                 HStack {
-                    NavigationLink{Catalog(title:hit.title,path:hit.path)}label:{HStack{Art(url:hit.art,size:50);Text(hit.title)}}
+                    NavigationLink{Catalog(title:hit.title,path:hit.path)}label:{HStack{Art(url:hit.art,size:sizing.art);Text(hit.title).font(.system(size:hitSize*sizing.factor,weight:.medium)).lineLimit(2)}}
                     if hit.path.hasPrefix("playlists/") {
                         BatchButton(title:"Скачать подборку",remotePath:hit.path,compact:true,collectionName:hit.title)
                     }
-                }
+                }.compactTrackInsets()
             }
             if path.hasPrefix("playlists/") && !songs.isEmpty {
                 BatchButton(tracks:songs,title:"Скачать подборку")
                 BatchPanel()
             }
             if !songs.isEmpty {PlayButtons(items:songs);Rows(items:songs)}
-        }.listStyle(.plain).navigationTitle(title).task{await refresh()}.refreshable{await refresh()}
+        }.listStyle(.plain).navigationBarTitleDisplayMode(.inline).navigationTitle(title).task{await refresh()}.refreshable{await refresh()}
     }
 }
 struct PlayButtons:View {
@@ -219,3 +279,10 @@ struct PlayButtons:View {
 }
 
 typealias LocalState<Value> = SwiftUI.State<Value>
+
+
+extension View {
+    func compactTrackInsets()->some View {
+        modifier(RowInsets())
+    }
+}
